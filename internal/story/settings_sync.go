@@ -10,6 +10,7 @@ import (
 	"showmethestory/internal/i18n"
 	"showmethestory/internal/llm"
 	"showmethestory/internal/sse"
+	"sort"
 	"strings"
 )
 
@@ -303,8 +304,36 @@ func applySettingDeltas(s *ProjectSettings, ch ChapterState, deltas []settingDel
 			resultErr = detail
 		}
 	}()
+	indices := make([]int, len(deltas))
+	for i := range deltas {
+		indices[i] = i
+	}
+	rank := func(kind string) int {
+		switch kind {
+		case "characters", "worldview":
+			return 0
+		case "organizations":
+			return 1
+		case "relations":
+			return 2
+		default:
+			return 3
+		}
+	}
+	sort.SliceStable(indices, func(i, j int) bool {
+		return rank(deltas[indices[i]].Kind) < rank(deltas[indices[j]].Kind)
+	})
 	aliases := map[string]string{}
-	for index, d := range deltas {
+	for _, index := range indices {
+		d := deltas[index]
+		entity := make(map[string]any, len(d.Entity))
+		for k, v := range d.Entity {
+			entity[k] = v
+		}
+		d.Entity = entity
+		if members, ok := d.Entity["members"].([]any); ok {
+			d.Entity["members"] = append([]any(nil), members...)
+		}
 		id, _ := d.Entity["id"].(string)
 		detail.index, detail.block = index, d.BlockID
 		detail.kind, detail.id = safeSettingKind(d.Kind), safeSettingID(id)

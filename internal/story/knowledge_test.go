@@ -416,6 +416,43 @@ func TestSettingsSyncEvidenceConflictsAndHistory(t *testing.T) {
 	}
 }
 
+func TestApplySettingDeltasResolvesForwardAliases(t *testing.T) {
+	ch := factChapter(1, "Alice and Bob found the Guild and become allies.")
+	s := &ProjectSettings{}
+	deltas := []settingDelta{
+		{Kind: "relations", Entity: map[string]any{"source_id": "$alice", "source_type": "character", "target_id": "$bob", "target_type": "character", "label": "allies"}, BlockID: 1},
+		{Kind: "organizations", Entity: map[string]any{"id": "$guild", "name": "Guild", "members": []any{"$alice", "$bob"}}, BlockID: 1},
+		{Kind: "characters", Entity: map[string]any{"id": "$alice", "name": "Alice"}, BlockID: 1},
+		{Kind: "characters", Entity: map[string]any{"id": "$bob", "name": "Bob"}, BlockID: 1},
+	}
+	if err := applySettingDeltas(s, ch, deltas); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Characters) != 2 || len(s.Organizations) != 1 || len(s.Relations) != 1 {
+		t.Fatalf("unexpected entities: %+v", s)
+	}
+	aliceID, bobID := s.Characters[0].ID, s.Characters[1].ID
+	if s.Characters[0].Name != "Alice" || s.Characters[1].Name != "Bob" ||
+		s.Organizations[0].Members[0] != aliceID || s.Organizations[0].Members[1] != bobID ||
+		s.Relations[0].SourceID != aliceID || s.Relations[0].TargetID != bobID {
+		t.Fatal("forward aliases were not resolved to allocated character IDs")
+	}
+	inputMembers := deltas[1].Entity["members"].([]any)
+	if deltas[0].Kind != "relations" || deltas[0].Entity["source_id"] != "$alice" ||
+		inputMembers[0] != "$alice" || inputMembers[1] != "$bob" {
+		t.Fatal("processing reordered or mutated the input deltas")
+	}
+
+	invalid := []settingDelta{
+		{Kind: "relations", Entity: map[string]any{"source_id": "$new", "source_type": "character", "target_id": "$missing", "target_type": "character", "label": "unknown"}, BlockID: 1},
+		{Kind: "characters", Entity: map[string]any{"id": "$new", "name": "New"}, BlockID: 1},
+	}
+	err := applySettingDeltas(&ProjectSettings{}, ch, invalid)
+	detail, ok := err.(*knowledgeValidationError)
+	if !ok || detail.reason != "unknown relation endpoint" || detail.index != 0 {
+		t.Fatalf("unexpected endpoint validation: %v", err)
+	}
+}
 func TestSettingsSyncIgnoresUnknownModelFields(t *testing.T) {
 	ch := factChapter(1, "Alice arrives.")
 	s := &ProjectSettings{}
