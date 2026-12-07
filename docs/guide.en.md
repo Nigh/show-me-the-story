@@ -40,7 +40,7 @@ Then open `http://localhost:48091`.
 
 ### Connect a model
 
-Enter and save these fields in Configuration:
+Open global **API Settings** and enter these fields. The page is available even when no project is selected:
 
 | Field | What to enter |
 |---|---|
@@ -54,24 +54,24 @@ Enter and save these fields in Configuration:
 
 A bare domain normally receives `/v1/chat/completions`; an existing path generally receives `/chat/completions`. A complete endpoint can be used directly. Connection testing uses a short request. Passing it does not verify long-output limits, context capacity, or a suitable timeout. Save the configuration after testing.
 
-API configuration is shared across projects. Changing it affects future calls in every project. Drafting, checks, summaries, revisions, planning, and assistant operations can incur charges. Generating one chapter usually involves several requests.
+API configuration is shared across projects. Changing it affects future calls in every project. Drafting, checks, summaries, revisions, planning, and assistant operations can incur charges. Generating one chapter usually involves several requests. It is separate from each project’s Story setup.
 
 <a id="first-story"></a>
 ## 2. Your first story: recommended order
 
 ### Step 1: Establish essential settings
 
-Save the genre, target chapter length, style, and point of view in Configuration. First decide who wants what, what blocks them, and which rules make the story distinctive.
+Save the genre, title, target chapter length, style, and point of view in **Story setup**. First decide who wants what, what blocks them, and which rules make the story distinctive.
 
 Example:
 
 > Fantasy mystery. Third-person limited, following only the heroine. She investigates her sister’s disappearance. City plants grow under moonlight and become dormant in sunlight. Keep dialogue concise and reveal clues through action.
 
-Add the protagonist, key supporting characters, and essential worldview entries. You do not need every subplot before starting. Motivation and ability limits often help consistency more than lengthy appearance descriptions. You may ask AI to generate initial settings, but review the result.
+Use **Story Details** to manage the protagonist, key supporting characters, worldview, organizations, and relations. You do not need every subplot before starting. Motivation and ability limits often help consistency more than lengthy appearance descriptions. You may ask AI to generate initial settings, but review the result.
 
 ### Step 2: Plan a small first batch
 
-Start with 3–6 chapters in Outline. Explain the events that must happen, the amount of progress, and where the batch should stop; a genre label alone is insufficient.
+In Outline, check the setup reminder for genre, style, and point of view. Open Story setup to fill anything missing, or explicitly continue with the existing defaults. Start with 3–6 chapters. Explain the events that must happen, the amount of progress, and where the batch should stop; a genre label alone is insufficient.
 
 Example:
 
@@ -79,11 +79,11 @@ Example:
 
 Long-term direction could say that the sister ultimately turns out to have joined the night watch. That does not require this batch to reach the revelation.
 
-Review chapter goals, character introductions, clue order, and premature reveals. If character suggestions await approval, check them before adding them to your character list. When the page offers Confirm outline, confirm before writing. An outline does not generate prose automatically.
+Review chapter goals, character introductions, clue order, and premature reveals. Suggestions for characters, worldview, organizations, and relations show their evidence and before/after values. Approve or ignore each item before it enters Story Details. When the page offers Confirm outline, confirm before writing. An outline does not generate prose automatically.
 
 ### Step 3: Generate and review one chapter
 
-Generate the current chapter in Writing. Wait for prose, summary, and related checks to finish. Streaming text or an active task indicator means the operation is still underway.
+Generate the current chapter in Writing. The task indicator shows preparation, sending, waiting for the model, receiving, post-processing, knowledge sync, or retry wait, along with elapsed time. During generation, a fixed preview shows the latest three paragraphs; the complete chapter returns when the task ends. Wait for the summary and related checks before making another change.
 
 Review in this order:
 
@@ -150,7 +150,7 @@ Paragraph tools appear after selecting a paragraph. Changes affecting linked fac
 
 ### Where knowledge belongs
 
-Knowledge is part of the novel’s settings and does not have to reflect reality. In Configuration → Worldview, create an entry with the Story knowledge category. Name and description are required; tags can include relevant terms and aliases.
+Knowledge is part of the novel’s settings and does not have to reflect reality. In Story Details → Worldview, create an entry with the Story knowledge category. Name and description are required; tags can include relevant terms and aliases.
 
 Use one entry for a closely related group of rules. State the scope, limits, and exceptions. Example:
 
@@ -173,9 +173,9 @@ Use one entry for a closely related group of rules. State the scope, limits, and
 
 Knowledge is saved before revision begins. A revision failure does not remove the saved entry. Select the existing entry to retry rather than creating duplicates.
 
-### Add or edit knowledge in Configuration first
+### Add or edit knowledge in Story Details first
 
-You can also create or edit the entry in Worldview, return to Writing, select the chapter, open Add story knowledge, select the saved entry, and click Revise using selected settings.
+You can also create or edit the entry in Story Details → Worldview, return to Writing, select the chapter, open Add story knowledge, select the saved entry, and click Revise using selected settings.
 
 Feedback is optional. You can add a direction such as “Preserve the plot; correct only the plant’s growth process.”
 
@@ -208,6 +208,8 @@ The facts/settings panel inside the prose card is collapsed by default; the summ
 Accepted prose can drive setting evolution. Conflicts with author settings or insufficient evidence produce proposals to accept or ignore. Changes to Story knowledge require approval even if the model calls them plot evolution.
 
 If synchronization fails, inspect the log and retry through the knowledge panel. Saved prose and synchronized knowledge are separate outcomes; pending items can remain after a task ends.
+
+The history at the bottom of Story Details identifies each prose or outline source, chapter, evidence, and before/after values. Clearing prose withdraws only prose-sourced automatic changes; deleting or replacing an outline withdraws only outline-sourced changes. If the author or later content changed the same data, the current value stays and a review proposal is created.
 
 Foreshadows can be suggested by AI or created manually. Check descriptions, planting and resolution chapters, and planted/progressing/resolved/abandoned states. Before completion, resolve or retire unused threads so they are not treated as future obligations.
 
@@ -256,7 +258,7 @@ Text, outline, and report exports are readable deliverables, not full project ba
 
 ### Skills
 
-All skills are disabled by default. Establish a basic workflow before enabling a few skills matching the project language. Scope determines whether a skill applies to writing, polishing, outlining, or proofreading. Enabling one does not inject it into every request; logs show active skills.
+All skills are disabled by default. Establish a basic workflow before enabling a few skills matching the project language. Scope uses readable labels such as outlining, writing, and proofreading; hover or keyboard focus to view the developer field, such as `chapter.polish`. Enabling one does not inject it into every request; logs show active skills.
 
 Install by pasting Markdown, uploading Markdown or ZIP, or selecting a folder. User skills live in the shared `skills/<id>/` directory and are enabled separately for each project. A standard package contains `skill.json` and `SKILL.md`, optionally safe text resources. Scripts and binaries are not executed.
 

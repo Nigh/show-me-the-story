@@ -59,6 +59,7 @@ func StartWebServer(apiCfg *config.APIConfig, apiCfgPath string, logger *sse.Log
 	mux.HandleFunc("GET /api/knowledge", h.GetKnowledge)
 	mux.HandleFunc("POST /api/knowledge/sync", h.PostKnowledgeSync)
 	mux.HandleFunc("POST /api/settings/story-changes", h.PostSettingChange)
+	mux.HandleFunc("GET /api/settings/story-history", h.GetStoryHistory)
 	mux.HandleFunc("DELETE /api/progress", h.DeleteProgress)
 	mux.HandleFunc("GET /api/status", h.GetStatus)
 
@@ -68,6 +69,8 @@ func StartWebServer(apiCfg *config.APIConfig, apiCfgPath string, logger *sse.Log
 	mux.HandleFunc("POST /api/story/review", h.PostPlanningReview)
 	mux.HandleFunc("POST /api/story/resume", h.PostStoryResume)
 	mux.HandleFunc("POST /api/outline/characters/confirm", h.PostOutlineCharactersConfirm)
+	mux.HandleFunc("POST /api/outline/entities/confirm", h.PostOutlineEntitiesConfirm)
+	mux.HandleFunc("POST /api/outline/entities/retry", h.PostOutlineEntitiesRetry)
 	mux.HandleFunc("PUT /api/outline/{num}", h.PutChapterOutline)
 
 	mux.HandleFunc("GET /api/chapters/{num}", h.GetChapterContent)

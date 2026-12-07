@@ -157,6 +157,10 @@ var errorCatalog = map[string]map[string]string{
 		LangZH: "当前不在大纲阶段",
 		LangEN: "Not in outline phase",
 	},
+	"outline_entity_retry_unavailable": {
+		LangZH: "此批资料提取没有可重试的失败记录，请刷新页面后重试",
+		LangEN: "This batch has no failed extraction to retry. Refresh the page and try again.",
+	},
 	"phase_not_writing": {
 		LangZH: "当前不在写作阶段",
 		LangEN: "Not in writing phase",
@@ -493,6 +497,10 @@ var systemPrompts = map[string]map[string]string{
 	"outline_character_checker_json": {
 		LangZH: "你是一位严谨的小说设定编辑。请严格按照要求的JSON格式输出，不要添加任何额外文字。拿不准时视为无未登记人物。",
 		LangEN: "You are a strict story-settings editor. Output strict JSON exactly as requested — no extra prose. When unsure, treat as no unregistered characters.",
+	},
+	"outline_entity_suggestions_json": {
+		LangZH: "你是一位谨慎的小说资料编辑。只依据提供的大纲原文提出角色、世界观、组织或关系建议；无证据时不猜测。严格输出 JSON，不要添加额外文字。",
+		LangEN: "You are a careful story-reference editor. Suggest characters, worldview entries, organizations, or relationships only from the supplied outline text; do not guess without evidence. Output strict JSON with no extra text.",
 	},
 	"writing_conflict_analyst_json": {
 		LangZH: "你是一位资深小说编辑，擅长诊断大纲、伏笔与前情之间的矛盾。请严格按照要求的JSON格式输出，不要添加任何额外文字。",

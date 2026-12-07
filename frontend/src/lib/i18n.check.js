@@ -13,6 +13,10 @@ const head = parse(app).html.children.find(n => n.type === 'Head');
 const title = head.children.find(n => n.type === 'Title').children.find(n => n.type === 'MustacheTag').expression;
 const titleExpression = app.slice(title.start, title.end);
 const chat = readFileSync(new URL('../components/ChatPanel.svelte', import.meta.url), 'utf8');
+const skills = readFileSync(new URL('../pages/Skills.svelte', import.meta.url), 'utf8');
+const appCss = readFileSync(new URL('../app.css', import.meta.url), 'utf8');
+const skillScopesSource = readFileSync(new URL('../../../internal/story/skills.go', import.meta.url), 'utf8');
+const skillScopes = [...skillScopesSource.matchAll(/SkillScope\w+\s*=\s*"([^"]+)"/g)].map(([, scope]) => scope);
 let sessionExpression;
 walk(parse(chat).html, {
   enter(node) {
@@ -24,6 +28,28 @@ walk(parse(chat).html, {
 });
 assert.ok(sessionExpression, 'empty chat title must use the UI locale');
 assert.deepEqual(Object.keys(zh).sort(), Object.keys(en).sort(), 'catalog keys must match');
+for (const scope of skillScopes) {
+  assert.notEqual(zh[`skills.scope.${scope}`], undefined, `missing Chinese label for ${scope}`);
+  assert.notEqual(en[`skills.scope.${scope}`], undefined, `missing English label for ${scope}`);
+  assert.notEqual(zh[`skills.scope.${scope}`], scope, `Chinese label must be readable for ${scope}`);
+  assert.notEqual(en[`skills.scope.${scope}`], scope, `English label must be readable for ${scope}`);
+}
+for (const phase of ['preparing', 'sending', 'waiting_model', 'receiving', 'post_processing', 'knowledge_sync', 'retry_wait']) {
+  assert.notEqual(zh[`task.phase.${phase}`], undefined, `missing Chinese task phase ${phase}`);
+  assert.notEqual(en[`task.phase.${phase}`], undefined, `missing English task phase ${phase}`);
+  assert.notEqual(zh[`task.phase.${phase}.announce`], undefined, `missing Chinese announcement for ${phase}`);
+  assert.notEqual(en[`task.phase.${phase}.announce`], undefined, `missing English announcement for ${phase}`);
+}
+assert.match(skills, /scope-tooltip/);
+assert.match(skills, /data-scope=\{scope\}/);
+assert.match(skills, /type="button"[^>]*scope-tooltip/);
+assert.match(appCss, /\.scope-tooltip:hover::after, \.scope-tooltip:focus-visible::after/);
+const writing = readFileSync(new URL('../pages/Writing.svelte', import.meta.url), 'utf8');
+assert.match(writing, /streamingPreviewText\(\$streamingContent\)/);
+assert.match(writing, /overflow-hidden/);
+const taskActivity = readFileSync(new URL('../components/TaskActivityIndicator.svelte', import.meta.url), 'utf8');
+assert.match(taskActivity, /aria-live="polite"/);
+assert.match(taskActivity, /phase_started_at/);
 
 for (const [lang, windowTitle, chatTitle, placeholder] of [
   ['en', 'AI Novel Generator', 'New chat', 'No session selected'],

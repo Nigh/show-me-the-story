@@ -67,3 +67,36 @@ func TestDiagnosticPrivacyAndStorageFailure(t *testing.T) {
 		t.Fatal("missing storage failure or task result")
 	}
 }
+
+func TestTaskActivityEventsAndSnapshotTrackNestedPhases(t *testing.T) {
+	logger := NewLogBroadcaster()
+	defer logger.Close()
+	events := logger.Subscribe()
+	defer logger.Unsubscribe(events)
+	logger.TaskStart("chapter_generation")
+	logger.TaskStart("knowledge_sync")
+	logger.SetTaskPhase("retry_wait", 4)
+	snapshot := logger.CurrentTaskActivity()
+	if snapshot == nil || snapshot.Task != "knowledge_sync" || snapshot.Phase != "retry_wait" || snapshot.RetrySeconds != 4 || snapshot.PhaseStartedAt == "" {
+		t.Fatalf("wrong current activity: %+v", snapshot)
+	}
+	var activities []TaskActivitySnapshot
+	for len(events) > 0 {
+		event := <-events
+		if event.Event != "task_activity" || event.Data == nil {
+			continue
+		}
+		activities = append(activities, *event.Data.(*TaskActivitySnapshot))
+	}
+	if len(activities) != 3 || activities[0].Phase != "preparing" || activities[1].Task != "knowledge_sync" || activities[2].Phase != "retry_wait" {
+		t.Fatalf("unexpected phase events: %+v", activities)
+	}
+	logger.TaskEnd("knowledge_sync", true)
+	if got := logger.CurrentTaskActivity(); got == nil || got.Task != "chapter_generation" || got.Phase != "preparing" {
+		t.Fatalf("parent task did not resume: %+v", got)
+	}
+	logger.TaskEnd("chapter_generation", true)
+	if logger.CurrentTaskActivity() != nil {
+		t.Fatal("completed task retained an activity snapshot")
+	}
+}

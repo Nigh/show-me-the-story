@@ -25,21 +25,29 @@ const context = vm.createContext({
   },
 });
 for (const name of ['taskRunning', 'currentTaskName', 'taskTokenUsage', 'streamingContent',
-  'streamingChapterIdx', 'progress', 'settings', 'chatSessions', 'currentChatSession',
+  'taskActivity', 'streamingChapterIdx', 'progress', 'settings', 'chatSessions', 'currentChatSession',
   'logEntries', 'lastFailedTask']) {
   context[name] = { value: null, set(v) { this.value = v; }, update(fn) { this.value = fn(this.value); } };
 }
 vm.runInContext(script + '\nconnectSSE();', context);
 const settle = () => new Promise(setImmediate);
 const emit = (name, data = {}) => events[name]({ data: JSON.stringify(data) });
-const reply = async running => { pending.shift()({ is_task_running: running }); await settle(); };
+const reply = async state => {
+  pending.shift()(typeof state === 'object' ? state : { is_task_running: state });
+  await settle();
+};
 
 // Lose task_end during a disconnect: the idle snapshot must unlock the UI.
 emit('task_start', { task: 'chapter_generation' });
-await reply(true);
+const waiting = { task: 'chapter_generation', phase: 'waiting_model', phase_started_at: new Date().toISOString() };
+emit('task_activity', waiting);
+assert.equal(context.taskActivity.value.phase, 'waiting_model');
+await reply({ is_task_running: true, current_task: 'chapter_generation', task_activity: waiting });
+assert.equal(context.taskActivity.value.phase, 'waiting_model');
 emit('open');
 await reply(false);
 assert.equal(context.taskRunning.value, false);
+assert.equal(context.taskActivity.value, null);
 assert.equal(intervals.size, 0);
 
 // A stale idle snapshot must not clear a task that started after the request.
@@ -47,7 +55,7 @@ emit('open');
 emit('task_start', { task: 'chapter_generation' });
 await reply(false);
 assert.equal(context.taskRunning.value, true);
-await reply(true);
+await reply({ is_task_running: true, current_task: 'chapter_generation', task_activity: waiting });
 
 // A child task ending does not unlock a still-running parent / knowledge sync.
 emit('task_end', { task: 'chapter_generation', success: true });

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"showmethestory/internal/config"
 	"showmethestory/internal/devlog"
 	"showmethestory/internal/sse"
@@ -300,6 +301,7 @@ func CallAPIMessagesSync(ctx context.Context, apiCfg *config.APIConfig, messages
 	defer func() { diagnostic.complete(result, err) }()
 	tracker := TaskTokensFromContext(ctx)
 	tracker.beginCall(messages)
+	defer tracker.SetPhase("post_processing", 0)
 
 	reqBody := ChatRequest{
 		Model:     apiCfg.Model,
@@ -324,6 +326,22 @@ func CallAPIMessagesSync(ctx context.Context, apiCfg *config.APIConfig, messages
 
 	timeout := time.Duration(apiCfg.HTTPTimeoutSeconds) * time.Second
 	client := &http.Client{Timeout: timeout}
+	if tracker != nil {
+		tracker.SetPhase("sending", 0)
+	}
+	trace := &httptrace.ClientTrace{
+		WroteRequest: func(httptrace.WroteRequestInfo) {
+			if tracker != nil {
+				tracker.SetPhase("waiting_model", 0)
+			}
+		},
+		GotFirstResponseByte: func() {
+			if tracker != nil {
+				tracker.SetPhase("receiving", 0)
+			}
+		},
+	}
+	req = req.WithContext(httptrace.WithClientTrace(req.Context(), trace))
 	resp, err := client.Do(req)
 	if err != nil {
 		return CompletionResult{}, safeFailure("API request", err)
@@ -376,6 +394,9 @@ func CallAPIWithRetry(ctx context.Context, apiCfg *config.APIConfig, system, use
 
 		retryCount++
 		waitTime := RetryWaitTime(retryCount)
+		if tracker := TaskTokensFromContext(ctx); tracker != nil {
+			tracker.SetPhase("retry_wait", waitTime)
+		}
 		fmt.Printf(" ⚠️ [错误] API调用失败: %v。第 %d 次重试，等待 %ds 后重试...\n", err, retryCount, waitTime)
 		select {
 		case <-time.After(time.Duration(waitTime) * time.Second):
@@ -402,6 +423,9 @@ func CallAPIWithRetryLog(ctx context.Context, apiCfg *config.APIConfig, system, 
 
 		retryCount++
 		waitTime := RetryWaitTime(retryCount)
+		if tracker := TaskTokensFromContext(ctx); tracker != nil {
+			tracker.SetPhase("retry_wait", waitTime)
+		}
 		logger.WarnKey("log.api_retry", err, retryCount, waitTime)
 		select {
 		case <-time.After(time.Duration(waitTime) * time.Second):
@@ -449,6 +473,7 @@ func CallAPIStreamMessages(ctx context.Context, apiCfg *config.APIConfig, messag
 	defer func() { diagnostic.complete(result, err) }()
 	tracker := TaskTokensFromContext(ctx)
 	tracker.beginCall(messages)
+	defer tracker.SetPhase("post_processing", 0)
 
 	reqBody := ChatRequest{
 		Model:         apiCfg.Model,
@@ -475,6 +500,22 @@ func CallAPIStreamMessages(ctx context.Context, apiCfg *config.APIConfig, messag
 
 	timeout := time.Duration(apiCfg.HTTPTimeoutSeconds) * time.Second
 	client := &http.Client{Timeout: timeout}
+	if tracker != nil {
+		tracker.SetPhase("sending", 0)
+	}
+	trace := &httptrace.ClientTrace{
+		WroteRequest: func(httptrace.WroteRequestInfo) {
+			if tracker != nil {
+				tracker.SetPhase("waiting_model", 0)
+			}
+		},
+		GotFirstResponseByte: func() {
+			if tracker != nil {
+				tracker.SetPhase("receiving", 0)
+			}
+		},
+	}
+	req = req.WithContext(httptrace.WithClientTrace(req.Context(), trace))
 	resp, err := client.Do(req)
 	if err != nil {
 		return CompletionResult{}, safeFailure("API request", err)

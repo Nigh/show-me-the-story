@@ -85,7 +85,7 @@ func ReconcileSettingsAction(ctx context.Context, apiCfg *config.APIConfig, cfg 
 		return err
 	}
 
-	runOutlinePostProcessChecks(ctx, apiCfg, cfg, state, settings, progressPath, logger)
+	runOutlinePostProcessChecks(ctx, apiCfg, cfg, state, progressPath, logger)
 
 	logger.SuccessKey("log.reconcile_done_explain" + result.Explanation)
 

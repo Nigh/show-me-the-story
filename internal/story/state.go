@@ -105,24 +105,29 @@ type MemoryEntry struct {
 }
 
 type Progress struct {
-	NextMemoryID                int                      `json:"next_memory_id,omitempty"`
-	OutlineBatches              []OutlineBatch           `json:"outline_batches,omitempty"`
-	Phase                       string                   `json:"phase"`
-	Title                       string                   `json:"title"`
-	CorePrompt                  string                   `json:"core_prompt"`
-	Chapters                    []ChapterState           `json:"chapters"`
-	CurrentChapterIndex         int                      `json:"current_chapter_index"`
-	StoryConfigSnapshot         *config.StoryConfig      `json:"story_config_snapshot,omitempty"`
-	Foreshadows                 []Foreshadow             `json:"foreshadows,omitempty"`
-	LastForeshadowOutlineReport *ForeshadowOutlineReport `json:"last_foreshadow_outline_report,omitempty"`
-	LastOutlineCharacterReport  *OutlineCharacterReport  `json:"last_outline_character_report,omitempty"`
-	PendingWritingConflict      *WritingConflict         `json:"pending_writing_conflict,omitempty"`
-	MemoryEntries               []MemoryEntry            `json:"memory_entries,omitempty"`
-	MemoryMaxTokens             int                      `json:"memory_max_tokens,omitempty"`
-	BookStatus                  string                   `json:"book_status,omitempty"`
-	LongTermDirection           string                   `json:"long_term_direction,omitempty"`
-	LatestPlanningReview        *PlanningReview          `json:"latest_planning_review,omitempty"`
-	NarrativeCheckpoints        []NarrativeCheckpoint    `json:"narrative_checkpoints,omitempty"`
+	NextMemoryID                int                       `json:"next_memory_id,omitempty"`
+	OutlineBatches              []OutlineBatch            `json:"outline_batches,omitempty"`
+	Phase                       string                    `json:"phase"`
+	Title                       string                    `json:"title"`
+	CorePrompt                  string                    `json:"core_prompt"`
+	Chapters                    []ChapterState            `json:"chapters"`
+	CurrentChapterIndex         int                       `json:"current_chapter_index"`
+	StoryConfigSnapshot         *config.StoryConfig       `json:"story_config_snapshot,omitempty"`
+	Foreshadows                 []Foreshadow              `json:"foreshadows,omitempty"`
+	LastForeshadowOutlineReport *ForeshadowOutlineReport  `json:"last_foreshadow_outline_report,omitempty"`
+	LastOutlineCharacterReport  *OutlineCharacterReport   `json:"last_outline_character_report,omitempty"`
+	OutlineEntitySuggestions    []OutlineEntitySuggestion `json:"outline_entity_suggestions,omitempty"`
+	OutlineEntityBatchID        int                       `json:"outline_entity_batch_id,omitempty"`
+	OutlineEntityStatus         string                    `json:"outline_entity_status,omitempty"`
+	OutlineEntityErrorKey       string                    `json:"outline_entity_error_key,omitempty"`
+	OutlineEntityBatchStatuses  map[int]string            `json:"outline_entity_batch_statuses,omitempty"`
+	PendingWritingConflict      *WritingConflict          `json:"pending_writing_conflict,omitempty"`
+	MemoryEntries               []MemoryEntry             `json:"memory_entries,omitempty"`
+	MemoryMaxTokens             int                       `json:"memory_max_tokens,omitempty"`
+	BookStatus                  string                    `json:"book_status,omitempty"`
+	LongTermDirection           string                    `json:"long_term_direction,omitempty"`
+	LatestPlanningReview        *PlanningReview           `json:"latest_planning_review,omitempty"`
+	NarrativeCheckpoints        []NarrativeCheckpoint     `json:"narrative_checkpoints,omitempty"`
 }
 
 const (

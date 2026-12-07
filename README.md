@@ -22,11 +22,11 @@ You decide the story’s rules and direction. Those rules may be realistic or en
 
 1. Download a release for your system, extract it into a directory you intend to keep, and launch it.
 2. Open `http://localhost:48090` and create a Chinese or English project.
-3. In Configuration, enter the API address, model identifier, and API key. Test the connection and save. Use the exact model identifier supplied by your provider.
+3. Open global **API Settings** and enter the API address, model identifier, and API key. Test the connection and save. You can do this before selecting a project. Use the exact model identifier supplied by your provider.
 
 The API model field accepts both dropdown suggestions and custom names. Use **Load models**, or test the connection successfully, to retrieve models from the configured endpoint; unavailable model lists do not prevent manual entry.
-4. Save the genre, target chapter length, style, and point of view. Add essential characters and worldview entries.
-5. In Outline, enter a synopsis and chapter count (1–36) for the first batch. Generate and review it. If the page offers Confirm outline, confirm before writing.
+4. In **Story setup**, save the genre, title, target chapter length, style, and point of view. Manage characters, worldview, organizations, and relations together in **Story Details**.
+5. In Outline, enter a synopsis and chapter count (1–36) for the first batch. Generate and review it. Suggestions show evidence and before/after changes; approve each item before it enters Story Details. If the page offers Confirm outline, confirm before writing.
 6. In Writing, generate one chapter, read and revise it, then accept it before continuing.
 
 In Writing, **Restart chapter** clears the writing-frontier chapter’s prose and summary while keeping its outline. Confirm the scope and back up first; chapter-only facts are removed, while author settings remain.
@@ -54,13 +54,13 @@ The [first-story walkthrough](docs/guide.en.md#first-story) explains the input, 
 
 - Multiple projects; Chinese and English writing with independently switchable UI language. Browser and empty chat titles follow the UI language; cached status translations have [known limitations](docs/guide.en.md#setup).
 - Batch outlines, long-term direction, ending intent, and planning reviews.
-- Characters, worldview, organizations, relationship graphs, and story knowledge.
+- Separate story setup and global API settings; one Story Details page for characters, worldview, organizations, relations, and story knowledge.
 - Chapter drafting, review, paragraph editing, targeted revision, and optional auto-confirm.
 - Extracted facts with source references, setting-change proposals, and foreshadow tracking.
 - Save knowledge and revise a chapter: selected entries enter that request in full; later writing retrieves relevant entries.
 - Existing-text import, optional writing/polishing skills, and a conversational assistant.
 - Separate final proofreading, anchored reports, per-chapter proofreading undo, and continuation projects.
-- Streaming output, logs, cancellation, local persistence, and text/outline/report exports.
+- Visible task phases, streaming output, logs, cancellation, local persistence, and text/outline/report exports. During generation, the preview stays on the latest three paragraphs.
 
 Consistency checks primarily use your story context; they are not online research. Authors still need to review model output.
 

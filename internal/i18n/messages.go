@@ -505,6 +505,14 @@ var messageCatalog = map[string]map[string]string{
 		LangZH: "大纲人物与已登记角色一致 ✓",
 		LangEN: "Outline characters match registered list ✓",
 	},
+	"log.outline_entity_suggestions_failed": {
+		LangZH: "大纲故事资料建议生成失败；大纲已保留，可稍后重试",
+		LangEN: "Failed to extract story data suggestions; the outline was kept and extraction can be retried",
+	},
+	"log.outline_entity_suggestions_save_failed": {
+		LangZH: "保存大纲故事资料建议失败: %v",
+		LangEN: "Failed to save outline story data suggestions: %v",
+	},
 	"log.foreshadow_plan_parsed": {
 		LangZH: "伏笔方案解析完成，共 %d 条",
 		LangEN: "Foreshadow plan parsed — %d items",

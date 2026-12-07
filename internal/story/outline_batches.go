@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"showmethestory/internal/config"
+	"showmethestory/internal/fsutil"
 	"showmethestory/internal/i18n"
 	"showmethestory/internal/sse"
 	"strings"
@@ -171,12 +172,33 @@ func GenerateOutlineBatch(ctx context.Context, apiCfg *config.APIConfig, cfg *co
 		next.Title = generatedTitle
 	}
 	next.LongTermDirection = strings.TrimSpace(req.LongTermDirection)
+	next.LastOutlineCharacterReport = nil
+	keptSuggestions := next.OutlineEntitySuggestions[:0]
+	for _, suggestion := range next.OutlineEntitySuggestions {
+		if suggestion.BatchID != id {
+			keptSuggestions = append(keptSuggestions, suggestion)
+		}
+	}
+	next.OutlineEntitySuggestions = keptSuggestions
+	next.OutlineEntityBatchStatuses = make(map[int]string, len(state.OutlineEntityBatchStatuses)+1)
+	for batchID, status := range state.OutlineEntityBatchStatuses {
+		next.OutlineEntityBatchStatuses[batchID] = status
+	}
+	next.OutlineEntityBatchStatuses[id] = "preparing"
+	next.OutlineEntityBatchID = id
+	next.OutlineEntityStatus = "preparing"
+	next.OutlineEntityErrorKey = ""
 	next.Phase = "writing"
 	next.BookStatus = BookStatusActive
 	if err := SaveProgress(path, &next); err != nil {
 		return err
 	}
 	*state = next
-	runOutlinePostProcessChecks(ctx, apiCfg, cfg, state, settings, path, logger)
+	runOutlinePostProcessChecks(ctx, apiCfg, cfg, state, path, logger)
+	if err := RunOutlineEntitySuggestionCheck(ctx, apiCfg, cfg, state, settings, id, path, logger); err != nil {
+		if _, ok := fsutil.AsSaveError(err); ok {
+			return err
+		}
+	}
 	return nil
 }

@@ -147,7 +147,6 @@ func RunOutlineCharacterCheckAndSave(ctx context.Context, apiCfg *config.APIConf
 	}
 }
 
-func runOutlinePostProcessChecks(ctx context.Context, apiCfg *config.APIConfig, cfg *config.Config, state *Progress, settings *ProjectSettings, progressPath string, logger *sse.LogBroadcaster) {
+func runOutlinePostProcessChecks(ctx context.Context, apiCfg *config.APIConfig, cfg *config.Config, state *Progress, progressPath string, logger *sse.LogBroadcaster) {
 	RunForeshadowOutlineCheckAndSave(ctx, apiCfg, cfg, state, progressPath, logger)
-	RunOutlineCharacterCheckAndSave(ctx, apiCfg, cfg, state, settings, progressPath, logger)
 }

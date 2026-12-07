@@ -74,6 +74,27 @@ body {
 .badge { font-weight: 500; }
 .alert { border: 1px solid color-mix(in oklch, currentColor 22%, transparent); }
 .chapter-content { max-width: 75ch; margin-inline: auto; }
+.scope-tooltip { position: relative; }
+.scope-tooltip::after {
+  content: attr(data-scope);
+  position: absolute;
+  z-index: 100;
+  top: calc(100% + .35rem);
+  left: 50%;
+  transform: translateX(-50%);
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  white-space: nowrap;
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-field);
+  background: var(--color-base-300);
+  color: var(--color-base-content);
+  padding: .2rem .45rem;
+  font: .75rem var(--font-mono);
+  transition: opacity 120ms ease-out;
+}
+.scope-tooltip:hover::after, .scope-tooltip:focus-visible::after { visibility: visible; opacity: 1; }
 
 @media (max-width: 1279px) {
   .assistant-panel { position: absolute; z-index: 80; inset-block: 0; right: 0; width: min(28rem, 92vw); max-width: none; transform: translateX(100%); visibility: hidden; pointer-events: none; transition: transform 200ms ease-out; border-left: 1px solid var(--surface-border); }

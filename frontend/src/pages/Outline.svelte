@@ -4,6 +4,7 @@
   import { t } from '../lib/i18n/index.js';
   import { onMount, tick } from 'svelte';
   import ConfigChangePanel from '../components/ConfigChangePanel.svelte';
+  import StoryDataSummary from '../components/StoryDataSummary.svelte';
 
   const OUTLINE_FOCUS_KEY = 'showmethestory.outlineFocusChapter';
 
@@ -19,6 +20,12 @@
   $: hasAccepted = chapters.some(c => c.status === 'accepted');
   $: inOutlinePhase = p?.phase === 'outline';
   $: pendingCount = chapters.filter(c => c.status === 'pending').length;
+  $: missingStorySetup = [
+    ['type', $config?.story?.type], ['style', $config?.story?.writing_style], ['pov', $config?.story?.writing_pov],
+  ].filter(([, value]) => !String(value || '').trim()).map(([key]) => key);
+  $: entitySuggestions = p?.outline_entity_suggestions || [];
+  $: pendingEntitySuggestions = entitySuggestions.filter(item => item.status === 'pending');
+  $: entitySuggestionStatus = p?.outline_entity_status || '';
 
   $: statusMeta = {
     pending:  { label: $t('outline.status.pending'),  cls: 'badge-ghost' },
@@ -81,6 +88,7 @@
   let importPreview = null; // [{num,title,word_count,preview}]
   let importStatus = null;  // {active,total,cursor} 断点状态
   let continuationCount = 5;
+  let setupPromptOpen = false, setupSkipped = false;
   let planningRequirements = "";
   let longTermDirection = "";
   let endingIntent = 'serial';
@@ -91,6 +99,7 @@
   let replacingBatch = null;
   let submittedBatch = null;
   $: batches = p?.outline_batches || [];
+  $: failedEntityBatches = batches.filter(batch => p?.outline_entity_batch_statuses?.[batch.id] === 'failed' || (!Object.keys(p?.outline_entity_batch_statuses || {}).length && entitySuggestionStatus === 'failed' && batch.id === p?.outline_entity_batch_id));
   $: groups = [
     { id: 0, chapters: chapters.filter(ch => !batches.some(b => ch.num >= b.start_ch && ch.num <= b.end_ch)) },
     ...batches.map(b => ({ ...b, chapters: chapters.filter(ch => ch.num >= b.start_ch && ch.num <= b.end_ch) }))
@@ -179,6 +188,7 @@
   async function generateContinuation() {
     if (!planningRequirements.trim() || !validCount || batchBlocked) return;
     if (endingIntent !== 'serial' && endingStyle === 'custom' && !endingRequirements.trim()) return;
+    if (missingStorySetup.length && !setupSkipped) { setupPromptOpen = true; return; }
     const body = { chapter_count: Number(continuationCount), outline_synopsis: planningRequirements.trim(), long_term_direction: longTermDirection.trim(), mode: replacingBatch ? 'replace_last' : 'append', batch_id: replacingBatch?.id || 0 };
     Object.assign(body, { ending_intent: endingIntent, ending_style: endingIntent === 'serial' ? '' : endingStyle, ending_requirements: endingRequirements.trim() });
     const submitted = { revision: replacingBatch ? (replacingBatch.revision || 0) + 1 : 1, start: batchStart, end: batchStart + body.chapter_count - 1, synopsis: body.outline_synopsis };
@@ -193,6 +203,9 @@
     else if (batches.some(b => b.planned_final)) showConfirm($t('ending.continueConfirm'), () => { body.confirm_continue = true; return run(); });
     else await run();
   }
+
+  function openStorySetup() { window.location.hash = '#config'; }
+  function continueWithoutStorySetup() { setupPromptOpen = false; setupSkipped = true; generateContinuation(); }
 
   function startEdit(ch) {
     editingNum = ch.num;
@@ -260,6 +273,25 @@
     } catch (e) { addToast(e.message, 'error'); }
   }
 
+  function entityAfter(suggestion) { return { ...(suggestion.before || {}), ...(suggestion.fields || {}) }; }
+  async function decideStoryEntity(suggestion, decision) {
+    try {
+      const result = await api('POST', '/api/outline/entities/confirm', { decisions: [{ id: suggestion.id, decision }] });
+      progress.set(result);
+      settings.set(await api('GET', '/api/settings'));
+      addToast($t(decision === 'accepted' ? 'outline.entities.accepted' : 'outline.entities.ignored'), 'success');
+    } catch (e) { addToast(e.message, 'error'); }
+  }
+  function pendingDependencies(suggestion) {
+    const fields = suggestion.fields || {};
+    const refs = [fields.source_id, fields.target_id, ...(fields.members || [])].filter(id => typeof id === 'string' && id.startsWith('candidate:'));
+    return [...new Set(refs.map(id => id.slice('candidate:'.length)))].map(local => entitySuggestions.find(item => item.local_id === local)).filter(item => item && item.status !== 'accepted');
+  }
+  async function retryStoryEntities(batchID) {
+    try { await api('POST', '/api/outline/entities/retry', { batch_id: batchID }); addToast($t('outline.entities.retryStarted'), 'info'); }
+    catch (e) { addToast(e.message, 'error'); }
+  }
+
   function dismissCharacterSuggestions() {
     outlineCharacterSuggestions.set([]);
     outlineCharacterShowSuggestions.set(false);
@@ -273,6 +305,49 @@
 </script>
 
 <div class="space-y-3">
+  <StoryDataSummary />
+  {#if entitySuggestionStatus === 'preparing' || failedEntityBatches.length || pendingEntitySuggestions.length}
+    <section class="card bg-base-200 border border-primary/25">
+      <div class="card-body p-4 gap-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div><h2 class="card-title text-base">{pendingEntitySuggestions.length ? $t('outline.entities.title', { n: pendingEntitySuggestions.length }) : $t('outline.entities.reviewTitle')}</h2><p class="text-sm text-base-content/65">{$t('outline.entities.hint')}</p></div>
+          <div class="flex flex-wrap gap-2">{#each failedEntityBatches as batch (batch.id)}<button class="btn btn-outline btn-sm" on:click={() => retryStoryEntities(batch.id)} disabled={$taskRunning}>{$t('outline.entities.retryBatch', { batch: batch.id })}</button>{/each}</div>
+        </div>
+        {#if entitySuggestionStatus === 'preparing'}
+          <p class="text-sm text-base-content/65" role="status">{$t('outline.entities.preparing')}</p>
+        {/if}
+        {#if failedEntityBatches.length}<p class="alert alert-warning text-sm py-2">{$t(p?.outline_entity_error_key || 'outline.entities.failed')}</p>{/if}
+        {#each pendingEntitySuggestions as suggestion (suggestion.id)}
+          <article class="rounded-lg bg-base-300 p-3 space-y-2">
+            <div class="flex flex-wrap items-center gap-2"><span class="badge badge-outline badge-sm">{$t(`storyHistory.kind.${suggestion.kind}`)}</span><span class="font-medium">{suggestion.fields?.name || suggestion.fields?.label || suggestion.entity_id || suggestion.local_id}</span><span class="text-xs text-base-content/65">{$t('outline.entities.chapter', { chapter: suggestion.source_chapter })}</span></div>
+            <div class="grid md:grid-cols-2 gap-2 text-xs">
+              <div><span class="text-base-content/60">{$t('storyHistory.before')}:</span><pre class="whitespace-pre-wrap break-words font-sans mt-1">{JSON.stringify(suggestion.before || {}, null, 2)}</pre></div>
+              <div><span class="text-base-content/60">{$t('storyHistory.after')}:</span><pre class="whitespace-pre-wrap break-words font-sans mt-1">{JSON.stringify(entityAfter(suggestion), null, 2)}</pre></div>
+            </div>
+            <blockquote class="pl-3 border-l-2 border-primary/50 text-sm text-base-content/75">{suggestion.evidence}</blockquote>
+            {#if pendingDependencies(suggestion).length}<p class="text-sm text-warning">{$t('outline.entities.dependencies', { names: pendingDependencies(suggestion).map(item => item.fields?.name || item.fields?.label || item.local_id).join('、') })}</p>{/if}
+            <div class="flex justify-end gap-2">
+              <button class="btn btn-ghost btn-sm" on:click={() => decideStoryEntity(suggestion, 'ignored')} disabled={$taskRunning}>{$t('outline.entities.ignore')}</button>
+              <button class="btn btn-primary btn-sm" on:click={() => decideStoryEntity(suggestion, 'accepted')} disabled={$taskRunning || pendingDependencies(suggestion).length > 0}>{$t('outline.entities.accept')}</button>
+            </div>
+          </article>
+        {/each}
+      </div>
+    </section>
+  {/if}
+  {#if setupPromptOpen}
+    <section class="alert alert-warning items-start justify-between gap-4" role="status">
+      <div class="min-w-0">
+        <h2 class="font-semibold">{$t('outline.preflight.title')}</h2>
+        <p class="text-sm mt-1">{$t('outline.preflight.hint')}</p>
+        <ul class="list-disc ml-5 mt-2 text-sm">{#each missingStorySetup as key}<li>{$t(`outline.preflight.missing.${key}`)}</li>{/each}</ul>
+      </div>
+      <div class="flex flex-col sm:flex-row gap-2 shrink-0">
+        <button class="btn btn-outline btn-sm" on:click={openStorySetup}>{$t('outline.preflight.openSettings')}</button>
+        <button class="btn btn-primary btn-sm" on:click={continueWithoutStorySetup}>{$t('outline.preflight.continue')}</button>
+      </div>
+    </section>
+  {/if}
   <div id="batch-planning" class="card bg-base-200">
     <div class="card-body p-4 gap-3">
       <h3 class="card-title text-base">{$t(batchActionKey)}</h3>

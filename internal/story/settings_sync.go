@@ -15,14 +15,17 @@ import (
 )
 
 type SettingChange struct {
-	ID       int             `json:"id"`
-	Kind     string          `json:"kind"`
-	EntityID string          `json:"entity_id"`
-	Before   map[string]any  `json:"before,omitempty"`
-	After    map[string]any  `json:"after,omitempty"`
-	Source   MemoryReference `json:"source"`
-	Status   string          `json:"status"` // applied, pending, rejected, reverted
-	Reason   string          `json:"reason,omitempty"`
+	ID                int             `json:"id"`
+	Kind              string          `json:"kind"`
+	EntityID          string          `json:"entity_id"`
+	SourceKind        string          `json:"source_kind,omitempty"`
+	SourceRevision    string          `json:"source_revision,omitempty"`
+	SourceCandidateID string          `json:"source_candidate_id,omitempty"`
+	Before            map[string]any  `json:"before,omitempty"`
+	After             map[string]any  `json:"after,omitempty"`
+	Source            MemoryReference `json:"source"`
+	Status            string          `json:"status"` // applied, pending, rejected, reverted
+	Reason            string          `json:"reason,omitempty"`
 }
 type settingDelta struct {
 	Kind      string         `json:"kind"`
@@ -249,7 +252,16 @@ func invalidateSettingSources(s *ProjectSettings, state *Progress) {
 	for i := len(s.StoryChanges) - 1; i >= 0; i-- {
 		c := &s.StoryChanges[i]
 		ci := FindChapterIdx(state, c.Source.Chapter)
-		valid := ci >= 0 && state.Chapters[ci].Status == StatusAccepted && ReferenceLive(state, c.Source)
+		sourceKind := c.SourceKind
+		if sourceKind == "" {
+			sourceKind = "body"
+		}
+		valid := false
+		if ci >= 0 && sourceKind == "body" {
+			valid = state.Chapters[ci].Status == StatusAccepted && ReferenceLive(state, c.Source)
+		} else if ci >= 0 && sourceKind == "outline" {
+			valid = c.SourceRevision != "" && OutlineChapterRevision(state.Chapters[ci]) == c.SourceRevision
+		}
 		if c.Status == "pending" && c.Reason == "source_changed" {
 			continue
 		}
@@ -276,7 +288,7 @@ func invalidateSettingSources(s *ProjectSettings, state *Progress) {
 			c.Status = "reverted"
 		} else {
 			// Keep subsequent or author changes; propose withdrawal without overwriting them.
-			s.StoryChanges = append(s.StoryChanges, SettingChange{ID: len(s.StoryChanges) + 1, Kind: c.Kind, EntityID: c.EntityID, Before: entityAt(s, c.Kind, c.EntityID), After: c.Before, Source: c.Source, Status: "pending", Reason: "source_changed"})
+			s.StoryChanges = append(s.StoryChanges, SettingChange{ID: len(s.StoryChanges) + 1, Kind: c.Kind, EntityID: c.EntityID, SourceKind: sourceKind, SourceRevision: c.SourceRevision, Before: entityAt(s, c.Kind, c.EntityID), After: c.Before, Source: c.Source, Status: "pending", Reason: "source_changed"})
 			s.StoryChanges[i].Status = "superseded"
 		}
 	}
@@ -442,7 +454,7 @@ func applySettingDeltas(s *ProjectSettings, ch ChapterState, deltas []settingDel
 		if duplicate {
 			continue
 		}
-		c := SettingChange{ID: len(s.StoryChanges) + 1, Kind: d.Kind, EntityID: id, Before: before, After: after, Source: MemoryReference{Chapter: ch.Num, BlockID: d.BlockID, Quote: ch.Blocks[bi].Text, ContentRev: ChapterRevision(ch)}, Status: status, Reason: d.Reason}
+		c := SettingChange{ID: len(s.StoryChanges) + 1, Kind: d.Kind, EntityID: id, Before: before, After: after, SourceKind: "body", SourceRevision: ChapterRevision(ch), Source: MemoryReference{Chapter: ch.Num, BlockID: d.BlockID, Quote: ch.Blocks[bi].Text, ContentRev: ChapterRevision(ch)}, Status: status, Reason: d.Reason}
 		s.StoryChanges = append(s.StoryChanges, c)
 		if !conflict {
 			if err := putEntity(s, d.Kind, id, after); err != nil {
@@ -502,8 +514,15 @@ func ResolveSettingChange(s *ProjectSettings, state *Progress, id int, accept bo
 			if !reflect.DeepEqual(entityAt(next, c.Kind, c.EntityID), c.Before) {
 				return fmt.Errorf("content_version_conflict")
 			}
-			if c.Reason != "source_changed" && !ReferenceLive(state, c.Source) {
-				return fmt.Errorf("content_version_conflict")
+			if c.Reason != "source_changed" {
+				if c.SourceKind == "outline" {
+					idx := FindChapterIdx(state, c.Source.Chapter)
+					if idx < 0 || c.SourceRevision == "" || OutlineChapterRevision(state.Chapters[idx]) != c.SourceRevision {
+						return fmt.Errorf("content_version_conflict")
+					}
+				} else if !ReferenceLive(state, c.Source) {
+					return fmt.Errorf("content_version_conflict")
+				}
 			}
 			if c.After != nil {
 				if err := validateEntity(next, c.Kind, c.After); err != nil {

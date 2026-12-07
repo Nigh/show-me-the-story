@@ -25,6 +25,13 @@ type LogEntry struct {
 	Time    string   `json:"time"`
 }
 
+type TaskActivitySnapshot struct {
+	Task           string `json:"task"`
+	Phase          string `json:"phase"`
+	PhaseStartedAt string `json:"phase_started_at"`
+	RetrySeconds   int    `json:"retry_seconds,omitempty"`
+}
+
 type LogBroadcaster struct {
 	mu      sync.RWMutex
 	clients map[chan SSEMessage]bool
@@ -32,6 +39,7 @@ type LogBroadcaster struct {
 
 	taskMu              sync.Mutex
 	tasks               []string // nested task names for GetStatus / UI hydrate after refresh
+	activity            *TaskActivitySnapshot
 	diagnosticTaskID    string
 	diagnosticProjectID string
 }
@@ -203,9 +211,16 @@ func (lb *LogBroadcaster) ProgressUpdate(data interface{}) {
 func (lb *LogBroadcaster) TaskStart(task string) {
 	lb.taskMu.Lock()
 	lb.tasks = append(lb.tasks, task)
+	phase := "preparing"
+	if task == "knowledge_sync" {
+		phase = "knowledge_sync"
+	}
+	activity := &TaskActivitySnapshot{Task: task, Phase: phase, PhaseStartedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+	lb.activity = activity
 	lb.taskMu.Unlock()
 	lb.diagnosticEvent("info", "task_start", "task", task)
 	lb.Emit("task_start", map[string]string{"task": task})
+	lb.Emit("task_activity", activity)
 }
 
 func (lb *LogBroadcaster) TaskEnd(task string, success bool) {
@@ -216,9 +231,40 @@ func (lb *LogBroadcaster) TaskEnd(task string, success bool) {
 			break
 		}
 	}
+	var activity *TaskActivitySnapshot
+	if len(lb.tasks) > 0 {
+		activity = &TaskActivitySnapshot{Task: lb.tasks[len(lb.tasks)-1], Phase: "preparing", PhaseStartedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+	}
+	lb.activity = activity
 	lb.taskMu.Unlock()
 	lb.diagnosticEvent("info", "task_end", "task", task, "success", success)
 	lb.Emit("task_end", map[string]interface{}{"task": task, "success": success})
+	lb.Emit("task_activity", activity)
+}
+
+func (lb *LogBroadcaster) SetTaskPhase(phase string, retrySeconds int) {
+	lb.taskMu.Lock()
+	if len(lb.tasks) == 0 {
+		lb.taskMu.Unlock()
+		return
+	}
+	activity := &TaskActivitySnapshot{Task: lb.tasks[len(lb.tasks)-1], Phase: phase, PhaseStartedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+	if retrySeconds > 0 {
+		activity.RetrySeconds = retrySeconds
+	}
+	lb.activity = activity
+	lb.taskMu.Unlock()
+	lb.Emit("task_activity", activity)
+}
+
+func (lb *LogBroadcaster) CurrentTaskActivity() *TaskActivitySnapshot {
+	lb.taskMu.Lock()
+	defer lb.taskMu.Unlock()
+	if lb.activity == nil {
+		return nil
+	}
+	copy := *lb.activity
+	return &copy
 }
 
 // CurrentTask returns the innermost running task name, or "".
@@ -245,6 +291,10 @@ func (lb *LogBroadcaster) ForeshadowOutlineConflicts(report any) {
 
 func (lb *LogBroadcaster) OutlineCharacterSuggestions(suggestions any) {
 	lb.Emit("outline_character_suggestions", suggestions)
+}
+
+func (lb *LogBroadcaster) StoryEntitySuggestions(report any) {
+	lb.Emit("story_entity_suggestions", report)
 }
 
 func (lb *LogBroadcaster) WritingConflict(conflict any) {

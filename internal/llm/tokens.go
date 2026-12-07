@@ -104,6 +104,12 @@ func (t *TaskTokenUsage) Snapshot() (prompt, completion int) {
 	return t.committedPrompt + t.pendingPrompt, t.committedCompletion + t.pendingCompletion
 }
 
+func (t *TaskTokenUsage) SetPhase(phase string, retrySeconds int) {
+	if t != nil && t.logger != nil {
+		t.logger.SetTaskPhase(phase, retrySeconds)
+	}
+}
+
 func (t *TaskTokenUsage) maybeEmit(force bool) {
 	if t == nil || t.logger == nil {
 		return

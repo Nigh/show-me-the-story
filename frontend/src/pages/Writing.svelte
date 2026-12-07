@@ -7,6 +7,8 @@
   import { countProseUnits } from '../lib/proseUnits.js';
   import TaskTokenBadge from '../components/TaskTokenBadge.svelte';
   import KnowledgePanel from '../components/KnowledgePanel.svelte';
+  import StoryDataSummary from '../components/StoryDataSummary.svelte';
+  import { streamingPreviewText } from '../lib/streamPreview.js';
   import { settings } from '../lib/stores.js';
   let showKnowledge = false;
   let knowledgeName = '', knowledgeDescription = '', knowledgeTags = '';
@@ -116,7 +118,7 @@
     : currentIdx === chapters.length || chapters[currentIdx]?.status === 'pending' ? currentIdx - 1 : -1;
   $: restartable = ch && !ch.inherited && $selectedChapter === restartIdx && ['review', 'accepted'].includes(ch.status);
   $: isCurrent = ch && currentIdx === $selectedChapter;
-  $: isStreamingThis = $streamingChapterIdx === $selectedChapter && $streamingContent;
+  $: isStreamingThis = $taskRunning && $streamingChapterIdx === $selectedChapter && $streamingContent;
 
   // /api/progress 不携带正文，选中章节的正文按需拉取，content_rev 变化时刷新
   let chapterContent = '';
@@ -227,8 +229,8 @@
     } catch (e) { addToast(e.message, 'error'); }
   }
 
-  // 流式期间 $streamingContent 只含尾部窗口（性能保护），全文在生成结束后按需拉取
-  $: displayContent = isStreamingThis ? $streamingContent : chapterContent;
+  // Stream preview is a fixed tail window; full chapter remains in the normal reader after completion.
+  $: displayContent = isStreamingThis ? streamingPreviewText($streamingContent) : chapterContent;
   $: chapterWordCount = ch?.word_count || (chapterContent ? countProseUnits(chapterContent) : 0);
   $: showTaskTokens = $taskRunning && isCurrent;
   $: totalWords = chapters.reduce((sum, c) => sum + (c.word_count || 0), 0);
@@ -348,18 +350,6 @@
     if (sel) sel.removeAllRanges();
     hideQuotePopover();
   }
-
-  // 流式输出时自动滚动到底部：合并到 rAF，每帧最多一次，避免高频强制重排
-  let scrollPending = false;
-  function scheduleScroll() {
-    if (scrollPending) return;
-    scrollPending = true;
-    requestAnimationFrame(() => {
-      scrollPending = false;
-      if (contentEl) contentEl.scrollTop = contentEl.scrollHeight;
-    });
-  }
-  $: if (isStreamingThis && contentEl) scheduleScroll();
 
   function selectChapter(i) {
     if (savingKnowledge) return;
@@ -523,13 +513,13 @@
     <!-- 进度 -->
     <div class="card bg-base-200">
       <div class="card-body p-4 gap-2">
-        <div class="flex items-center gap-3">
-          <h2 class="card-title text-base flex-1">{$t('writing.progress.title')}</h2>
+        <div class="flex flex-wrap items-center gap-2 md:gap-3">
+          <h2 class="card-title text-base flex-1 min-w-[8rem]">{$t('writing.progress.title')}</h2>
           <label class="flex items-center gap-1.5 cursor-pointer" title={$t('writing.progress.autoConfirmTip')}>
             <input type="checkbox" class="toggle toggle-xs toggle-success" checked={$autoConfirm} on:change={toggleAutoConfirm} />
             <span class="text-xs text-base-content/60">{$t('writing.progress.autoConfirm')}</span>
           </label>
-          <span class="text-xs text-base-content/65">{$t('writing.progress.totalWords', { n: totalWords.toLocaleString() })}</span>
+          <span class="text-xs text-base-content/65 whitespace-nowrap">{$t('writing.progress.totalWords', { n: totalWords.toLocaleString() })}</span>
           {#if accepted >= 2}
             <button class="btn btn-outline btn-xs" on:click={smoothTransitions} disabled={$taskRunning} title={$t('writing.btn.smoothTransitions.tip')}>{$t('writing.btn.smoothTransitions')}</button>
           {/if}
@@ -544,6 +534,7 @@
         <div class="text-sm text-base-content/65">{$t('writing.progress.acceptedSummary', { pct, accepted, total })}</div>
       </div>
     </div>
+    <StoryDataSummary compact />
 
     {#if writingConflict}
       <div class="card bg-error/10 border border-error/30 ">
@@ -684,7 +675,7 @@
                   </div>
                 {/if}
                 <!-- svelte-ignore a11y-no-static-element-interactions -->
-                <div bind:this={contentEl} class="bg-base-300 rounded-lg p-4 text-[15px] chapter-content reading-area max-h-[calc(100vh-420px)] min-h-[200px] overflow-y-auto"
+                <div bind:this={contentEl} class="bg-base-300 rounded-lg p-4 text-[15px] chapter-content reading-area min-h-[200px] {isStreamingThis ? 'h-[calc(100vh-420px)] max-h-[calc(100vh-420px)] overflow-hidden' : 'max-h-[calc(100vh-420px)] overflow-y-auto'}"
                      on:mouseup={checkContentSelection}
                      on:scroll={hideQuotePopover}>
                   {#if isStreamingThis}

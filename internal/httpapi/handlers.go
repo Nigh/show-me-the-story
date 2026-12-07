@@ -841,7 +841,6 @@ func (h *Handlers) PostOutlineRevise(w http.ResponseWriter, r *http.Request) {
 		h.writeErrorReq(w, r, http.StatusConflict, "task_running_wait")
 		return
 	}
-
 	var body struct {
 		Feedback string `json:"feedback"`
 	}
@@ -850,6 +849,7 @@ func (h *Handlers) PostOutlineRevise(w http.ResponseWriter, r *http.Request) {
 		h.writeErrorReq(w, r, http.StatusBadRequest, "missing_feedback")
 		return
 	}
+	h.forceKnowledgeSync = true
 
 	go func() {
 		defer h.endTask()
@@ -1396,6 +1396,12 @@ func (h *Handlers) DeleteOutline(w http.ResponseWriter, r *http.Request) {
 	h.state.Title = ""
 	h.state.CorePrompt = ""
 	h.state.OutlineBatches = nil
+	h.state.OutlineEntitySuggestions = nil
+	h.state.OutlineEntityBatchID = 0
+	h.state.OutlineEntityStatus = ""
+	h.state.OutlineEntityErrorKey = ""
+	h.state.OutlineEntityBatchStatuses = nil
+	h.state.LastOutlineCharacterReport = nil
 	h.state.Chapters = nil
 	h.state.StoryConfigSnapshot = nil
 	h.state.CurrentChapterIndex = 0
@@ -1450,13 +1456,56 @@ func (h *Handlers) PutChapterOutline(w http.ResponseWriter, r *http.Request) {
 		h.writeErrorReq(w, r, http.StatusInternalServerError, "save_progress_failed", err)
 		return
 	}
-
 	h.logger.SuccessKey("log.chapter_outline_updated", num)
 	h.writeJSON(w, http.StatusOK, story.ProgressView(h.state))
-	if len(h.state.Foreshadows) > 0 {
-		background = true
-		go h.runForeshadowOutlineCheck()
+	batchID := 0
+	for _, batch := range h.state.OutlineBatches {
+		if num >= batch.StartCh && num <= batch.EndCh {
+			batchID = batch.ID
+			break
+		}
 	}
+	needsSourceSync := false
+	for _, change := range h.settings.StoryChanges {
+		if change.SourceKind == "outline" && change.Source.Chapter == num {
+			needsSourceSync = true
+			break
+		}
+	}
+	if len(h.state.Foreshadows) == 0 && batchID == 0 && !needsSourceSync {
+		return
+	}
+	h.forceKnowledgeSync = needsSourceSync
+	background = true
+	go func() {
+		defer h.endTask()
+		success := true
+		if len(h.state.Foreshadows) > 0 || batchID > 0 {
+			h.logger.TaskStart("outline_revision")
+		}
+		ctx := h.activateSkills(h.taskCtx, story.SkillScopeOutlineGenerate, true)
+		if len(h.state.Foreshadows) > 0 {
+			h.logger.TaskStart("foreshadow_outline_check")
+			foreshadowCtx := h.activateSkills(ctx, story.SkillScopeForeshadowPlan, true)
+			err := story.RunForeshadowOutlineCheckAndSave(foreshadowCtx, h.apiCfg, h.cfg, h.state, h.progressPath, h.logger)
+			h.logger.TaskEnd("foreshadow_outline_check", err == nil)
+			if err != nil {
+				success = false
+			}
+		}
+		if batchID > 0 {
+			h.logger.TaskStart("outline_entity_suggestions")
+			err := story.RunOutlineEntitySuggestionCheck(ctx, h.apiCfg, h.cfg, h.state, h.settings, batchID, h.progressPath, h.logger)
+			h.logger.TaskEnd("outline_entity_suggestions", err == nil)
+			if err != nil {
+				success = false
+			}
+		}
+		if len(h.state.Foreshadows) > 0 || batchID > 0 {
+			h.logger.TaskEnd("outline_revision", success)
+		}
+		h.broadcastProgress()
+	}()
 }
 
 func (h *Handlers) PostSettingsReconcile(w http.ResponseWriter, r *http.Request) {
@@ -1603,6 +1652,7 @@ func (h *Handlers) GetStatus(w http.ResponseWriter, r *http.Request) {
 		"is_task_running":  running,
 		"auto_confirm":     h.isAutoConfirmOn(),
 		"project_language": lang,
+		"task_activity":    h.logger.CurrentTaskActivity(),
 	}
 	if running {
 		resp["active_work"] = h.activeWorkCount()
@@ -1983,7 +2033,6 @@ func (h *Handlers) PostOutlineGenerateContinuation(w http.ResponseWriter, r *htt
 		h.writeErrorReq(w, r, http.StatusConflict, "task_running_wait")
 		return
 	}
-
 	// The same batch endpoint handles initial planning, append and explicit last-batch replacement.
 	if !story.ContinuationOutlineAllowed(h.state.Phase, len(h.state.Chapters)) {
 		h.endTask()
@@ -2002,6 +2051,7 @@ func (h *Handlers) PostOutlineGenerateContinuation(w http.ResponseWriter, r *htt
 		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
+	h.forceKnowledgeSync = true
 
 	go func() {
 		defer h.endTask()

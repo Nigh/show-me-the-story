@@ -73,6 +73,12 @@ function makeData(lang) {
     current_chapter_index: 2, book_status: 'active', long_term_direction: story.direction,
     chapters,
     outline_batches: [{ id: 1, start_ch: 1, end_ch: 5, synopsis: story.synopsis, revision: 1 }],
+    outline_entity_batch_id: 1,
+    outline_entity_status: 'ready',
+    outline_entity_batch_statuses: { 1: 'ready' },
+    outline_entity_suggestions: [
+      { id: 'b1-character-1', batch_id: 1, local_id: 'b1:mara', kind: 'characters', fields: { name: story.characters[0], motivation: lang === 'en' ? 'Find what the map erased.' : '找回地图抹去的记忆。' }, before: {}, source_chapter: 1, source_revision: 'outline-rev-1', evidence: story.synopsis, status: 'pending' },
+    ],
     foreshadows: [{ id: 1, name: story.foreshadow, description: story.fact, plant_chapter: 1, target_chapter: 5, status: 'progressing', events: [] }],
   };
   const chapter = {
@@ -120,9 +126,10 @@ try {
     await page.route('**/api/**', route => {
       const pathname = new URL(route.request().url()).pathname;
       if (pathname === '/api/projects/current') return json(route, { name: 'rain-cartographer', language: lang });
-      if (pathname === '/api/config') return json(route, { story: { title: story.title, genre: lang === 'en' ? 'Literary fantasy' : '文学幻想', style: lang === 'en' ? 'Atmospheric and precise' : '克制、富有氛围', pov: lang === 'en' ? 'Third person limited' : '第三人称限知' } });
+      if (pathname === '/api/config') return json(route, { story: { title: story.title, type: lang === 'en' ? 'Literary fantasy' : '文学幻想', target_words_per_chapter: 2400, writing_style: lang === 'en' ? 'Atmospheric and precise' : '克制、富有氛围', writing_pov: lang === 'en' ? 'Third person limited' : '第三人称限知' } });
       if (pathname === '/api/progress') return json(route, progress);
-      if (pathname === '/api/settings') return json(route, { characters: [], worldview: [] });
+      if (pathname === '/api/settings') return json(route, { characters: [{ id: 'c_1', name: story.characters[0] }], worldview: [{ id: 'w_1', name: story.fact, category: 'knowledge', description: story.fact }], organizations: [], relations: [] });
+      if (pathname === '/api/settings/story-history') return json(route, []);
       if (pathname === '/api/chat/sessions') return json(route, { sessions: [{ id: 'demo', title: lang === 'en' ? 'Story notes' : '故事笔记', updated_at: '2026-01-01T12:00:00Z' }] });
       if (pathname === '/api/chat/sessions/demo') return json(route, { id: 'demo', messages: [{ role: 'assistant', content: story.chat, timestamp: '2026-01-01T12:00:00Z' }] });
       if (pathname.startsWith('/api/chapters/')) return json(route, chapter);
