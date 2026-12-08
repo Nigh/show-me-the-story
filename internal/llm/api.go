@@ -561,7 +561,7 @@ func CallAPIStreamMessages(ctx context.Context, apiCfg *config.APIConfig, messag
 				chunk := delta.Choices[0].Delta.Content
 				first := fullContent.Len() == 0
 				if first {
-					diagnostic.attrs = append(diagnostic.attrs, "first_content_ms", time.Since(diagnostic.started).Milliseconds())
+					diagnostic.attrs = append(diagnostic.attrs, "first_chunk_ms", time.Since(diagnostic.started).Milliseconds())
 				}
 				fullContent.WriteString(chunk)
 				if tracker != nil {

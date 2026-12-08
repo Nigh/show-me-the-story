@@ -242,3 +242,42 @@ func TestRequestDiagnosticsTrackFallbackAndOptionalOutput(t *testing.T) {
 		})
 	}
 }
+
+func TestStreamDiagnosticsReportCacheAndFirstContent(t *testing.T) {
+	t.Setenv("STORY_DIAGNOSTICS", "0")
+	dir := t.TempDir()
+	devlog.Init(dir, "test")
+	t.Cleanup(func() { devlog.Close() })
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[]}\n\n",
+			"data: {\"choices\":[{\"delta\":{\"content\":\"prose\"},\"finish_reason\":\"stop\"}]}\n\n",
+			"data: {\"choices\":[],\"usage\":{\"prompt_tokens\":512,\"prompt_cache_hit_tokens\":256}}\n\n",
+			"data: [DONE]\n\n")
+	}))
+	defer server.Close()
+	cfg := &config.APIConfig{BaseURL: server.URL, APIKey: "test-secret", Model: "fixture", MaxTokens: 32}
+	ctx := WithRequestAction(context.Background(), ChapterWriting)
+	_, err := CallAPIStreamMessages(ctx, cfg, []Message{{Role: "user", Content: "private-prompt"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(filepath.Join(dir, "app.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(strings.TrimSpace(string(body)), "\n") {
+		var entry map[string]any
+		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+			t.Fatal(err)
+		}
+		if entry["event"] == "llm_request_end" {
+			latency, ok := entry["first_chunk_ms"].(float64)
+			if entry["cached_prompt_tokens"] != float64(256) || entry["action"] != "chapter_writing" || !ok || latency < 0 {
+				t.Fatalf("missing stream metrics: %v", entry)
+			}
+			return
+		}
+	}
+	t.Fatal("missing request end event")
+}
