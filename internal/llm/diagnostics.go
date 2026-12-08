@@ -68,6 +68,19 @@ func registerEndpointSecrets(raw string) {
 	}
 }
 
+type actionKey struct{}
+type RequestAction string
+
+const (
+	ChapterWriting    RequestAction = "chapter_writing"
+	AssistantChat     RequestAction = "assistant_chat"
+	OutlineCorrection RequestAction = "outline_correction"
+)
+
+func WithRequestAction(ctx context.Context, action RequestAction) context.Context {
+	return context.WithValue(ctx, actionKey{}, action)
+}
+
 type requestLog struct {
 	ctx     context.Context
 	id      string
@@ -91,6 +104,9 @@ func beginRequest(ctx context.Context, method, endpoint, model string, stream bo
 		"request_id", r.id, "task_id", devlog.TaskID(ctx),
 		"method", method, "endpoint", safeEndpoint(endpoint), "model", model, "stream", stream,
 	}, attrs...)
+	if action, ok := ctx.Value(actionKey{}).(RequestAction); ok {
+		r.attrs = append(r.attrs, "action", string(action))
+	}
 	devlog.Event("INFO", "llm_request_start", r.attrs...)
 	return r
 }
@@ -115,6 +131,13 @@ func (r *requestLog) finish(err error, attrs ...any) {
 		attrs = append(attrs, "status_code", r.status)
 	}
 	if r.usage != nil {
+		cached := r.usage.PromptDetails.Cached
+		if cached == nil {
+			cached = r.usage.CacheHit
+		}
+		if cached != nil {
+			attrs = append(attrs, "cached_prompt_tokens", *cached)
+		}
 		attrs = append(attrs, "prompt_tokens", r.usage.PromptTokens, "completion_tokens", r.usage.CompletionTokens, "total_tokens", r.usage.TotalTokens)
 	}
 	devlog.Event(level, "llm_request_end", append(r.attrs, attrs...)...)

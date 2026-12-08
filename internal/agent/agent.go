@@ -394,6 +394,7 @@ func stripAgentReasoning(content string) string {
 func callAgentAPI(ctx context.Context, apiCfg *config.APIConfig, messages []llm.Message, onChunk func(string)) (finishReason string, err error) {
 	// Agent 调用需要足够的输出 token 来生成工具调用 JSON。
 	// 如果用户未设置或设置过低，使用 8192 作为下限。
+	ctx = llm.WithRequestAction(ctx, llm.AssistantChat)
 	agentCfg := *apiCfg
 	agentCfg.MaxTokens = agentEffectiveMaxTokens(apiCfg)
 

@@ -585,7 +585,7 @@ func generateChapterContentStream(ctx context.Context, apiCfg *config.APIConfig,
 
 	// 通知前端清空流式缓冲（事实核查重试/自动连写时避免内容叠加）
 	logger.StreamStart(idx)
-	content, err := llm.CallAPIStream(ctx, apiCfg, systemPrompt, userPrompt, onChunk)
+	content, err := llm.CallAPIStream(llm.WithRequestAction(ctx, llm.ChapterWriting), apiCfg, systemPrompt, userPrompt, onChunk)
 	if err != nil {
 		return "", err
 	}

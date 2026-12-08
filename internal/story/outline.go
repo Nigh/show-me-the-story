@@ -95,11 +95,13 @@ func generateOutlineChaptersOnly(ctx context.Context, apiCfg *config.APIConfig, 
 	var lastShort []int
 	for attempt := 0; attempt < outlineGenMaxAttempts; attempt++ {
 		userPrompt := finalizeOutlinePrompt(template, config.RenderPrompt(template, data), cfg, settings) + addon
+		callCtx := ctx
 		if attempt > 0 {
+			callCtx = llm.WithRequestAction(ctx, llm.OutlineCorrection)
 			userPrompt += formatShortOutlineRetryFeedback(lastShort, minLen, cfg.Language)
 		}
 
-		rawResp := llm.CallAPIWithRetryLog(ctx, apiCfg, systemPrompt, userPrompt, logger)
+		rawResp := llm.CallAPIWithRetryLog(callCtx, apiCfg, systemPrompt, userPrompt, logger)
 		if rawResp == "" {
 			return OutlineResponse{}, fmt.Errorf("API 调用失败或被取消")
 		}

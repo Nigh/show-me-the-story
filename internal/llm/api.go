@@ -30,9 +30,13 @@ type streamOptions struct {
 }
 
 type tokenUsage struct {
-	PromptTokens     int `json:"prompt_tokens"`
-	CompletionTokens int `json:"completion_tokens"`
-	TotalTokens      int `json:"total_tokens"`
+	PromptDetails struct {
+		Cached *int `json:"cached_tokens"`
+	} `json:"prompt_tokens_details"`
+	CacheHit         *int `json:"prompt_cache_hit_tokens"`
+	PromptTokens     int  `json:"prompt_tokens"`
+	CompletionTokens int  `json:"completion_tokens"`
+	TotalTokens      int  `json:"total_tokens"`
 }
 
 type Message struct {
@@ -556,6 +560,9 @@ func CallAPIStreamMessages(ctx context.Context, apiCfg *config.APIConfig, messag
 			if delta.Choices[0].Delta.Content != "" {
 				chunk := delta.Choices[0].Delta.Content
 				first := fullContent.Len() == 0
+				if first {
+					diagnostic.attrs = append(diagnostic.attrs, "first_content_ms", time.Since(diagnostic.started).Milliseconds())
+				}
 				fullContent.WriteString(chunk)
 				if tracker != nil {
 					tracker.updateStreamContent(fullContent.String(), first)
