@@ -83,9 +83,11 @@ Long-term direction could say that the sister ultimately turns out to have joine
 
 Review chapter goals, character introductions, clue order, and premature reveals. Suggestions for characters, worldview, organizations, and relations show their evidence and before/after values. Approve or ignore each item before it enters Story Details. When the page offers Confirm outline, confirm before writing. An outline does not generate prose automatically.
 
+In Outline data suggestions, accept or ignore entries individually, or use **Accept all and save** to save all pending suggestions together.
+
 ### Step 3: Generate and review one chapter
 
-Generate the current chapter in Writing. The task indicator shows preparation, sending, waiting for the model, receiving, post-processing, knowledge sync, or retry wait, along with elapsed time. During generation, a fixed preview shows the latest three paragraphs; the complete chapter returns when the task ends. Wait for the summary and related checks before making another change.
+Generate the current chapter in Writing. The task indicator shows preparation, sending, waiting for the model, receiving, post-processing, knowledge sync, or retry wait, along with elapsed time. During generation, a fixed preview shows the latest seven paragraphs; the complete chapter returns when the task ends. You can switch chapters and read accepted prose while writing runs. The reader follows the next chapter only when you are viewing the chapter being written. Wait for the summary and related checks before making another change.
 
 Review in this order:
 

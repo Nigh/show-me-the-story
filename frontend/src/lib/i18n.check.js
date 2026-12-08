@@ -48,7 +48,7 @@ assert.match(skills, /type="button"[^>]*scope-tooltip/);
 assert.match(appCss, /\.scope-tooltip:hover::after, \.scope-tooltip:focus-visible::after/);
 const writing = readFileSync(new URL('../pages/Writing.svelte', import.meta.url), 'utf8');
 assert.match(writing, /streamingPreviewText\(\$streamingContent\)/);
-assert.match(writing, /overflow-hidden/);
+assert.match(writing, /reading-area w-full/);
 const taskActivity = readFileSync(new URL('../components/TaskActivityIndicator.svelte', import.meta.url), 'utf8');
 assert.match(taskActivity, /aria-live="polite"/);
 assert.match(taskActivity, /phase_started_at/);

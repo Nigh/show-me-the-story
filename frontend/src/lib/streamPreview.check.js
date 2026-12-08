@@ -1,10 +1,20 @@
 import assert from 'node:assert/strict';
-import { streamingPreviewText } from './streamPreview.js';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+import { parse } from 'svelte/compiler';
+import { streamingPreviewTail, streamingPreviewText } from './streamPreview.js';
 
-assert.equal(streamingPreviewText('one\n\ntwo\nthree\n\nfour'), 'two\n\nthree\n\nfour');
-assert.equal(streamingPreviewText('  \n\none\n\n  '), 'one');
+assert.equal(streamingPreviewText('one\n\ntwo\nthree\n\nfour'), 'one\n\ntwo\n\nthree\n\nfour');
+assert.equal(streamingPreviewText('  \r\n\r\none\r\n\r\n  '), 'one');
 const longParagraph = 'x'.repeat(5000);
-const tail = streamingPreviewText(`first\nsecond\nthird\n${longParagraph}`).split('\n\n');
-assert.equal(tail.length, 3);
-assert.equal(tail[2], longParagraph);
+const chunks = ['one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n', longParagraph.slice(0, 3500), longParagraph.slice(3500)];
+const tail = chunks.reduce((buffer, chunk) => streamingPreviewTail(buffer + chunk), '');
+assert.deepEqual(streamingPreviewText(tail).split('\n\n'), ['three', 'four', 'five', 'six', 'seven', 'eight', longParagraph]);
+const writing = readFileSync(new URL('../pages/Writing.svelte', import.meta.url), 'utf8');
+const follow = parse(writing).instance.content.body.find(node => node.id?.name === 'followChapterStream');
+const context = vm.createContext({});
+vm.runInContext('let previousStreamIdx = -1;\n' + writing.slice(follow.start, follow.end), context);
+assert.equal(vm.runInContext('followChapterStream(1, 5, 1); followChapterStream(2, 5, 1);', context), 2);
+assert.equal(vm.runInContext('followChapterStream(3, 5, 0);', context), 0);
+assert.equal(vm.runInContext('followChapterStream(-1, 5, 3); followChapterStream(4, 5, 3);', context), 3);
 console.log('streamPreview.check.js: ok');
