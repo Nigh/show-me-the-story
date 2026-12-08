@@ -18,6 +18,8 @@ You decide the story’s rules and direction. Those rules may be realistic or en
 
 ![Batch outline planning](docs/screenshots/en/outline.webp)
 
+New projects and empty chapter-writing templates use a cache-friendly order for writing instructions. Existing nonempty templates keep their saved order.
+
 ## First run
 
 1. Download a release for your system, extract it into a directory you intend to keep, and launch it.

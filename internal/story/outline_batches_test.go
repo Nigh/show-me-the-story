@@ -323,3 +323,19 @@ func TestBatchSettingsRetrievalWithinBudget(t *testing.T) {
 		t.Fatalf("oversized library did not use relevant settings: %+v", selected)
 	}
 }
+
+func TestOutlineLengthCorrectionPreservesPromptPrefix(t *testing.T) {
+	cfg := config.DefaultConfigForLang("en")
+	var prompts []string
+	api := batchAPI(t, func(prompt string) string {
+		prompts = append(prompts, prompt)
+		if len(prompts) == 1 {
+			return `{"chapters":[{"num":1,"title":"Arrival","outline":"Too short"}]}`
+		}
+		return batchAnswer(1, 1)
+	})
+	_, err := generateOutlineChaptersOnly(context.Background(), api, cfg, nil, "Plan one chapter.", nil, "", sse.NewLogBroadcaster())
+	if err != nil || len(prompts) != 2 || len(prompts[1]) <= len(prompts[0]) || !strings.HasPrefix(prompts[1], prompts[0]) {
+		t.Fatalf("expected one correction with the original prompt and suffix, got %d requests and error %v", len(prompts), err)
+	}
+}
