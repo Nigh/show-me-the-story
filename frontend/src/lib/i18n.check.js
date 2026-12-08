@@ -28,6 +28,8 @@ walk(parse(chat).html, {
 });
 assert.ok(sessionExpression, 'empty chat title must use the UI locale');
 assert.deepEqual(Object.keys(zh).sort(), Object.keys(en).sort(), 'catalog keys must match');
+assert.equal(zh['relations.edge.member'], '成员');
+assert.equal(en['relations.edge.member'], 'Member of');
 for (const scope of skillScopes) {
   assert.notEqual(zh[`skills.scope.${scope}`], undefined, `missing Chinese label for ${scope}`);
   assert.notEqual(en[`skills.scope.${scope}`], undefined, `missing English label for ${scope}`);
@@ -46,7 +48,7 @@ assert.match(skills, /type="button"[^>]*scope-tooltip/);
 assert.match(appCss, /\.scope-tooltip:hover::after, \.scope-tooltip:focus-visible::after/);
 const writing = readFileSync(new URL('../pages/Writing.svelte', import.meta.url), 'utf8');
 assert.match(writing, /streamingPreviewText\(\$streamingContent\)/);
-assert.match(writing, /overflow-hidden/);
+assert.match(writing, /reading-area w-full/);
 const taskActivity = readFileSync(new URL('../components/TaskActivityIndicator.svelte', import.meta.url), 'utf8');
 assert.match(taskActivity, /aria-live="polite"/);
 assert.match(taskActivity, /phase_started_at/);

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -165,7 +166,9 @@ func LoadConfig(path string) (*Config, error) {
 	cfg.Prompts.ApplyDefaults(cfg.Language)
 	// 如果有字段被填充（从空变为默认值），写回磁盘
 	if cfg.Prompts != oldPrompts {
-		SaveConfig(path, &cfg)
+		if err := SaveConfig(path, &cfg); err != nil {
+			return nil, fmt.Errorf("保存默认提示词失败: %w", err)
+		}
 	}
 
 	if cfg.SkillConfig == nil {
@@ -197,11 +200,11 @@ func SaveConfig(path string, cfg *Config) error {
 	return fsutil.WriteFileAtomic(path, data)
 }
 
-// ApplyDefaults fills empty fields with language-specific defaults without
-// overwriting customized prompts.
+// ApplyDefaults fills empty fields and upgrades the exact previous built-in
+// chapter-writing prompt without overwriting customized prompts.
 func (p *PromptsConfig) ApplyDefaults(lang string) {
 	defaults := DefaultPromptsForLang(lang)
-	if p.ChapterWriting == "" {
+	if p.ChapterWriting == "" || isLegacyChapterWritingPrompt(p.ChapterWriting, lang) {
 		p.ChapterWriting = defaults.ChapterWriting
 	}
 	if p.ChapterRevision == "" {
@@ -267,6 +270,18 @@ func (p *PromptsConfig) ApplyDefaults(lang string) {
 	if p.ImportChapterAnalysis == "" {
 		p.ImportChapterAnalysis = defaults.ImportChapterAnalysis
 	}
+}
+
+// Hashes identify the previous built-in templates without duplicating their text.
+func isLegacyChapterWritingPrompt(prompt, lang string) bool {
+	var expected string
+	switch i18n.NormalizeLanguage(lang) {
+	case i18n.LangEN:
+		expected = "06fb9b58e4009277f4a4271e2216b4c1f3c6b6764985ca4955e1f61afe886d26"
+	default:
+		expected = "44b86452794c438c481a6e0c07407873be21fb0e8519e05e182d9329ae794558"
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(prompt))) == expected
 }
 
 func DefaultPromptsForLang(lang string) PromptsConfig {

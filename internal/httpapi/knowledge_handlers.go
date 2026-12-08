@@ -127,7 +127,7 @@ func (h *Handlers) GetKnowledge(w http.ResponseWriter, r *http.Request) {
 		if c.Status == "pending" {
 			changes = append(changes, c)
 		}
-		if c.Status == "applied" && !story.ReferenceLive(h.state, c.Source) && !seen[c.Source.Chapter] {
+		if c.Status == "applied" && !seen[c.Source.Chapter] && !story.SettingSourceLive(h.state, c) {
 			pending = append(pending, c.Source.Chapter)
 			seen[c.Source.Chapter] = true
 		}

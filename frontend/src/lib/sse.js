@@ -3,6 +3,7 @@ import { addLog, addToast, config, progress, skills, taskRunning, streamingConte
 import { api } from './api.js';
 import { getLocale, translate, formatLogEntry, formatToolResult } from './i18n/index.js';
 import { TOKEN_POLL_INTERVAL_MS } from './tokenPoll.js';
+import { streamingPreviewTail } from './streamPreview.js';
 
 let eventSource = null;
 let reconnectTimer = null;
@@ -12,10 +13,9 @@ let statusRequest = 0;
 
 // —— 流式输出节流缓冲 + 尾部窗口 ——
 const FLUSH_INTERVAL = 150;
-const TAIL_MAX = 3000;
 
 let contentBuf = '';
-let contentFull = '';
+let contentTail = '';
 let contentIdx = -1;
 let contentTimer = null;
 
@@ -24,14 +24,14 @@ function flushContentBuf() {
   if (!contentBuf) return;
   const text = contentBuf;
   contentBuf = '';
-  contentFull += text;
+  contentTail = streamingPreviewTail(contentTail + text);
   streamingChapterIdx.set(contentIdx);
-  streamingContent.set(contentFull.length > TAIL_MAX ? contentFull.slice(-TAIL_MAX) : contentFull);
+  streamingContent.set(contentTail);
 }
 
 function resetContentStream(idx) {
   contentBuf = '';
-  contentFull = '';
+  contentTail = '';
   if (contentTimer) { clearTimeout(contentTimer); contentTimer = null; }
   contentIdx = idx;
   streamingChapterIdx.set(idx);
@@ -220,11 +220,13 @@ export function connectSSE() {
 
   eventSource.addEventListener('token_usage', e => {
     const d = JSON.parse(e.data);
+    taskEventVersion++;
     taskTokenUsage.set(d);
   });
 
   eventSource.addEventListener('task_activity', e => {
     const activity = JSON.parse(e.data);
+    taskEventVersion++;
     taskActivity.set(activity?.phase ? activity : null);
     if (activity?.task) currentTaskName.set(taskLabel(activity.task));
   });

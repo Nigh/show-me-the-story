@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { streamingPreviewTail } from './streamPreview.js';
 
 const source = readFileSync(new URL('./sse.js', import.meta.url), 'utf8');
 const script = source.replace(/^import .*;\r?\n/gm, '').replace('export function connectSSE', 'function connectSSE');
@@ -14,7 +15,7 @@ const context = vm.createContext({
   setTimeout: () => ++timer, clearTimeout: () => {},
   setInterval: fn => { intervals.set(++timer, fn); return timer; },
   clearInterval: id => intervals.delete(id),
-  TOKEN_POLL_INTERVAL_MS: 2000,
+  TOKEN_POLL_INTERVAL_MS: 2000, streamingPreviewTail,
   getLocale: () => 'en', translate: key => key, addToast: () => {},
   api: async (method, url) => url === '/api/status'
     ? new Promise(resolve => pending.push(resolve)) : {},
@@ -56,6 +57,14 @@ emit('task_start', { task: 'chapter_generation' });
 await reply(false);
 assert.equal(context.taskRunning.value, true);
 await reply({ is_task_running: true, current_task: 'chapter_generation', task_activity: waiting });
+
+// An in-flight poll must not roll back first-output SSE updates.
+[...intervals.values()][0]();
+emit('token_usage', { prompt_tokens: 12, completion_tokens: 5 });
+emit('task_activity', { ...waiting, phase: 'receiving' });
+await reply({ is_task_running: true, task_activity: waiting, token_usage: { prompt_tokens: 12, completion_tokens: 0 } });
+assert.equal(context.taskActivity.value.phase, 'receiving');
+assert.equal(context.taskTokenUsage.value.completion_tokens, 5);
 
 // A child task ending does not unlock a still-running parent / knowledge sync.
 emit('task_end', { task: 'chapter_generation', success: true });

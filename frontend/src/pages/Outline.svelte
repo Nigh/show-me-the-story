@@ -274,13 +274,20 @@
   }
 
   function entityAfter(suggestion) { return { ...(suggestion.before || {}), ...(suggestion.fields || {}) }; }
-  async function decideStoryEntity(suggestion, decision) {
+  let savingEntitySuggestions = false;
+  async function decideStoryEntities(suggestions, decision) {
+    if (savingEntitySuggestions || $taskRunning || suggestions.length === 0) return;
+    savingEntitySuggestions = true;
     try {
-      const result = await api('POST', '/api/outline/entities/confirm', { decisions: [{ id: suggestion.id, decision }] });
-      progress.set(result);
-      settings.set(await api('GET', '/api/settings'));
+      const decisions = suggestions.map(({ id }) => ({ id, decision }));
+      progress.set(await api('POST', '/api/outline/entities/confirm', { decisions }));
       addToast($t(decision === 'accepted' ? 'outline.entities.accepted' : 'outline.entities.ignored'), 'success');
-    } catch (e) { addToast(e.message, 'error'); }
+      settings.set(await api('GET', '/api/settings'));
+    } catch (e) {
+      addToast(e.message, 'error');
+    } finally {
+      savingEntitySuggestions = false;
+    }
   }
   function pendingDependencies(suggestion) {
     const fields = suggestion.fields || {};
@@ -311,7 +318,16 @@
       <div class="card-body p-4 gap-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div><h2 class="card-title text-base">{pendingEntitySuggestions.length ? $t('outline.entities.title', { n: pendingEntitySuggestions.length }) : $t('outline.entities.reviewTitle')}</h2><p class="text-sm text-base-content/65">{$t('outline.entities.hint')}</p></div>
-          <div class="flex flex-wrap gap-2">{#each failedEntityBatches as batch (batch.id)}<button class="btn btn-outline btn-sm" on:click={() => retryStoryEntities(batch.id)} disabled={$taskRunning}>{$t('outline.entities.retryBatch', { batch: batch.id })}</button>{/each}</div>
+          <div class="flex flex-wrap gap-2">
+            {#each failedEntityBatches as batch (batch.id)}
+              <button class="btn btn-outline btn-sm" on:click={() => retryStoryEntities(batch.id)} disabled={$taskRunning || savingEntitySuggestions}>{$t('outline.entities.retryBatch', { batch: batch.id })}</button>
+            {/each}
+            {#if pendingEntitySuggestions.length}
+              <button class="btn btn-primary btn-sm" on:click={() => decideStoryEntities(pendingEntitySuggestions, 'accepted')} disabled={$taskRunning || savingEntitySuggestions} aria-busy={savingEntitySuggestions}>
+                {$t('outline.entities.acceptAll')}
+              </button>
+            {/if}
+          </div>
         </div>
         {#if entitySuggestionStatus === 'preparing'}
           <p class="text-sm text-base-content/65" role="status">{$t('outline.entities.preparing')}</p>
@@ -327,8 +343,8 @@
             <blockquote class="pl-3 border-l-2 border-primary/50 text-sm text-base-content/75">{suggestion.evidence}</blockquote>
             {#if pendingDependencies(suggestion).length}<p class="text-sm text-warning">{$t('outline.entities.dependencies', { names: pendingDependencies(suggestion).map(item => item.fields?.name || item.fields?.label || item.local_id).join('、') })}</p>{/if}
             <div class="flex justify-end gap-2">
-              <button class="btn btn-ghost btn-sm" on:click={() => decideStoryEntity(suggestion, 'ignored')} disabled={$taskRunning}>{$t('outline.entities.ignore')}</button>
-              <button class="btn btn-primary btn-sm" on:click={() => decideStoryEntity(suggestion, 'accepted')} disabled={$taskRunning || pendingDependencies(suggestion).length > 0}>{$t('outline.entities.accept')}</button>
+              <button class="btn btn-ghost btn-sm" on:click={() => decideStoryEntities([suggestion], 'ignored')} disabled={$taskRunning || savingEntitySuggestions}>{$t('outline.entities.ignore')}</button>
+              <button class="btn btn-primary btn-sm" on:click={() => decideStoryEntities([suggestion], 'accepted')} disabled={$taskRunning || savingEntitySuggestions || pendingDependencies(suggestion).length > 0}>{$t('outline.entities.accept')}</button>
             </div>
           </article>
         {/each}

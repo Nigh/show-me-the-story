@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"showmethestory/internal/config"
+	"showmethestory/internal/devlog"
 	"showmethestory/internal/sse"
 	"strings"
 	"testing"
@@ -112,6 +113,103 @@ func TestGenerateOutlineEntitySuggestionsRetriesValidationOnce(t *testing.T) {
 				t.Fatalf("calls=%d suggestions=%d err=%v", calls, len(got), err)
 			}
 		})
+	}
+}
+
+func TestOutlineEntityRetryAddressesDuplicateUpdatesAndRelationshipEndpoints(t *testing.T) {
+	for _, lang := range []string{"zh", "en"} {
+		t.Run(lang, func(t *testing.T) {
+			state, settings, batch := outlineEntityFixture()
+			settings.Characters = []Character{{ID: "c_1", Name: "林越"}}
+			calls := 0
+			api := batchAPI(t, func(prompt string) string {
+				calls++
+				for _, rule := range []string{"(kind, entity_id)", "source_type", "target_type", "organization", "candidate:<candidate_id>"} {
+					if !strings.Contains(prompt, rule) {
+						t.Errorf("missing extraction rule %q", rule)
+					}
+				}
+				proposals := outlineEntityProposals()
+				proposals[0].EntityID = "c_1"
+				proposals[2].Fields["source_id"] = "c_1"
+				if calls == 1 {
+					duplicate := proposals[0]
+					duplicate.CandidateID = "hero-update"
+					proposals = append(proposals, duplicate)
+					proposals[2].Fields["source_type"] = "characters"
+					proposals[2].Fields["target_id"] = "candidate:missing"
+				} else {
+					for _, reason := range []string{
+						"duplicate candidate entity at suggestions 1 and 4",
+						"suggestion 3: relationship source_type must be character",
+						"suggestion 3: unresolved relationship target ID",
+					} {
+						if !strings.Contains(prompt, reason) {
+							t.Errorf("retry prompt missing %q", reason)
+						}
+					}
+				}
+				data, _ := json.Marshal(map[string]any{"suggestions": proposals})
+				return string(data)
+			})
+			suggestions, err := GenerateOutlineEntitySuggestions(context.Background(), api, config.DefaultConfigForLang(lang), state, settings, batch, sse.NewLogBroadcaster())
+			if err != nil || calls != 2 || len(suggestions) != 3 {
+				t.Fatalf("calls=%d suggestions=%d err=%v", calls, len(suggestions), err)
+			}
+		})
+	}
+}
+
+func TestOutlineEntityRejectionDiagnostics(t *testing.T) {
+	dir := t.TempDir()
+	devlog.Init(dir, "test")
+	defer devlog.Close()
+	state, settings, batch := outlineEntityFixture()
+	calls := 0
+	api := batchAPI(t, func(string) string {
+		calls++
+		if calls == 1 {
+			return `{"unexpected":"private-output-marker"}`
+		}
+		return `{"suggestions":[{"candidate_id":"hero","kind":"characters","fields":{"name":"林越"},"chapter":1,"evidence":"private-output-marker"}]}`
+	})
+	ctx := devlog.WithTask(context.Background(), "42")
+	_, err := GenerateOutlineEntitySuggestions(ctx, api, config.DefaultConfig(), state, settings, batch, sse.NewLogBroadcaster())
+	if err == nil {
+		t.Fatal("invalid suggestions passed validation")
+	}
+	log, err := os.ReadFile(filepath.Join(dir, "app.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(log), "private-output-marker") {
+		t.Fatal("diagnostic contains private model output")
+	}
+	var stages []string
+	var reasons []string
+	for _, line := range strings.Split(strings.TrimSpace(string(log)), "\n") {
+		var event struct {
+			Event   string `json:"event"`
+			TaskID  string `json:"task_id"`
+			Attempt int    `json:"attempt"`
+			Stage   string `json:"stage"`
+			Reason  string `json:"reason"`
+		}
+		if err := json.Unmarshal([]byte(line), &event); err != nil {
+			t.Fatal(err)
+		}
+		if event.Event != "outline_entity_extraction_rejected" {
+			continue
+		}
+		if event.TaskID != "42" || event.Attempt != len(stages)+1 {
+			t.Fatalf("incorrect attempt context: %+v", event)
+		}
+		stages = append(stages, event.Stage)
+		reasons = append(reasons, event.Reason)
+	}
+	if !reflect.DeepEqual(stages, []string{"decode", "validate"}) ||
+		!reflect.DeepEqual(reasons, []string{"missing or null suggestions array", "invalid candidate evidence"}) {
+		t.Fatalf("got stages %v and reasons %v", stages, reasons)
 	}
 }
 

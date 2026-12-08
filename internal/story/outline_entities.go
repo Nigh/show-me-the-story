@@ -5,11 +5,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"reflect"
 	"regexp"
 	"showmethestory/internal/config"
+	"showmethestory/internal/devlog"
 	"showmethestory/internal/i18n"
 	"showmethestory/internal/llm"
 	"showmethestory/internal/sse"
@@ -84,9 +86,9 @@ func outlineEntityPrompt(lang string, batch OutlineBatch, chapters []ChapterStat
 	}
 	registered, _ := json.Marshal(entities)
 	if i18n.NormalizeLanguage(lang) == i18n.LangEN {
-		return fmt.Sprintf("Review only outline batch %d (%d–%d). Propose explicit additions or changes for characters, worldview entries, organizations, and relationships. Use only facts supported by the supplied outline; omit unknown fields and do not infer. Return {\"suggestions\":[{\"candidate_id\":\"new1\",\"kind\":\"characters|worldview|organizations|relations\",\"entity_id\":\"existing ID when updating\",\"fields\":{},\"chapter\":1,\"evidence\":\"exact contiguous source text\"}]}. Candidate IDs must be unique short identifiers. For relationships, endpoint IDs may be existing IDs or \"candidate:<candidate_id>\" references to a proposed character, worldview entry, or organization in this response. Include source_type/target_type. Use only these fields: characters(name,age,appearance,personality,background,motivation,abilities,notes); worldview(category,name,description,tags); organizations(name,type,description,members); relations(source_id,source_type,target_id,target_type,label). Use existing IDs only from the registered data. Evidence must be an exact substring of the cited chapter title, outline, or structured character list. Leave suggestions empty when no explicit information exists.\nBatch outline: %s\nRegistered story data: %s", batch.ID, batch.StartCh, batch.EndCh, outline, registered)
+		return fmt.Sprintf("Review only outline batch %d (%d–%d). Propose explicit additions or changes for characters, worldview entries, organizations, and relationships. Use only facts supported by the supplied outline; omit unknown fields and do not infer. Return {\"suggestions\":[{\"candidate_id\":\"new1\",\"kind\":\"characters|worldview|organizations|relations\",\"entity_id\":\"existing ID when updating\",\"fields\":{},\"chapter\":1,\"evidence\":\"exact contiguous source text\"}]}. Candidate IDs must be unique short identifiers. Emit at most one update per (kind, entity_id) in the entire batch, even if an entity appears in multiple chapters. Combine only changes supported by the cited evidence into one update. Every relationship suggestion, including updates, must include source_id, target_id, source_type, and target_type. Use an exact registered ID or \"candidate:<candidate_id>\" for an entry present in this same response. Endpoint types must match the entry kind exactly: characters → character, worldview → worldview, organizations → organization. Do not use names or relationships as endpoints; omit relationships with an unresolved endpoint. Use only these fields: characters(name,age,appearance,personality,background,motivation,abilities,notes); worldview(category,name,description,tags); organizations(name,type,description,members); relations(source_id,source_type,target_id,target_type,label). Use existing IDs only from the registered data. Evidence must be an exact substring of the cited chapter title, outline, or structured character list. Leave suggestions empty when no explicit information exists.\nBatch outline: %s\nRegistered story data: %s", batch.ID, batch.StartCh, batch.EndCh, outline, registered)
 	}
-	return fmt.Sprintf("只审阅第 %d 批大纲（第 %d–%d 章），为角色、世界观条目、组织和关系提出有原文依据的新增或修改建议。只使用所给大纲明确写出的信息；未知字段省略，不得推测。返回 {\"suggestions\":[{\"candidate_id\":\"new1\",\"kind\":\"characters|worldview|organizations|relations\",\"entity_id\":\"修改现有资料时填写已有 ID\",\"fields\":{},\"chapter\":1,\"evidence\":\"与来源完全一致的连续原文\"}]}。candidate_id 必须唯一且简短。关系端点 ID 可用现有 ID，或写成 \"candidate:<candidate_id>\" 引用本次建议中的角色、世界观条目或组织；必须提供 source_type/target_type。仅可使用字段：characters(name,age,appearance,personality,background,motivation,abilities,notes)；worldview(category,name,description,tags)；organizations(name,type,description,members)；relations(source_id,source_type,target_id,target_type,label)。仅可复用已提供的现有 ID。证据必须是被引用章节标题、大纲或结构化角色列表中的精确连续文本。没有明确资料时返回空 suggestions。\n本批大纲：%s\n已登记故事资料：%s", batch.ID, batch.StartCh, batch.EndCh, outline, registered)
+	return fmt.Sprintf("只审阅第 %d 批大纲（第 %d–%d 章），为角色、世界观条目、组织和关系提出有原文依据的新增或修改建议。只使用所给大纲明确写出的信息；未知字段省略，不得推测。返回 {\"suggestions\":[{\"candidate_id\":\"new1\",\"kind\":\"characters|worldview|organizations|relations\",\"entity_id\":\"修改现有资料时填写已有 ID\",\"fields\":{},\"chapter\":1,\"evidence\":\"与来源完全一致的连续原文\"}]}。candidate_id 必须唯一且简短。同一批内每个 (kind, entity_id) 最多一条修改建议，跨章重复出现也只保留一条，并且只合并所引证据支持的修改。所有关系建议（包括修改）都必须给出 source_id、target_id、source_type 和 target_type。端点使用准确的已登记 ID，或用 \"candidate:<candidate_id>\" 引用同一响应中确实存在的候选。端点类型必须严格匹配资料类别：characters 对应 character，worldview 对应 worldview，organizations 对应 organization。端点不能使用名称或其他关系；无法解析任一端点时省略该关系。仅可使用字段：characters(name,age,appearance,personality,background,motivation,abilities,notes)；worldview(category,name,description,tags)；organizations(name,type,description,members)；relations(source_id,source_type,target_id,target_type,label)。仅可复用已提供的现有 ID。证据必须是被引用章节标题、大纲或结构化角色列表中的精确连续文本。没有明确资料时返回空 suggestions。\n本批大纲：%s\n已登记故事资料：%s", batch.ID, batch.StartCh, batch.EndCh, outline, registered)
 }
 
 func outlineEntityFieldsValid(p outlineEntityProposal) error {
@@ -142,8 +144,9 @@ func ValidateOutlineEntityProposals(state *Progress, settings *ProjectSettings, 
 		return nil, fmt.Errorf("outline batch changed")
 	}
 	localKinds := map[string]string{}
-	existingTargets := map[string]bool{}
-	for _, p := range proposals {
+	existingTargets := map[string]int{}
+	var conflicts []error
+	for i, p := range proposals {
 		if !outlineCandidateID.MatchString(p.CandidateID) || localKinds[p.CandidateID] != "" {
 			return nil, fmt.Errorf("invalid candidate ID")
 		}
@@ -159,14 +162,15 @@ func ValidateOutlineEntityProposals(state *Progress, settings *ProjectSettings, 
 		}
 		if p.EntityID != "" {
 			target := p.Kind + ":" + p.EntityID
-			if existingTargets[target] {
-				return nil, fmt.Errorf("duplicate candidate entity")
+			if previous := existingTargets[target]; previous != 0 {
+				conflicts = append(conflicts, fmt.Errorf("duplicate candidate entity at suggestions %d and %d", previous, i+1))
+			} else {
+				existingTargets[target] = i + 1
 			}
-			existingTargets[target] = true
 		}
 		localKinds[p.CandidateID] = p.Kind
 	}
-	for _, p := range proposals {
+	for i, p := range proposals {
 		if p.Kind != "relations" {
 			if p.Kind == "organizations" {
 				members, _ := p.Fields["members"].([]any)
@@ -184,17 +188,25 @@ func ValidateOutlineEntityProposals(state *Progress, settings *ProjectSettings, 
 			continue
 		}
 		for _, endpoint := range []string{"source", "target"} {
-			id := fmt.Sprint(p.Fields[endpoint+"_id"])
-			typ := fmt.Sprint(p.Fields[endpoint+"_type"])
+			id, _ := p.Fields[endpoint+"_id"].(string)
+			typ, _ := p.Fields[endpoint+"_type"].(string)
+			var actualType string
 			if strings.HasPrefix(id, "candidate:") {
 				kind := localKinds[strings.TrimPrefix(id, "candidate:")]
-				if kind == "" || kind == "relations" || map[string]string{"characters": "character", "worldview": "worldview", "organizations": "organization"}[kind] != typ {
-					return nil, fmt.Errorf("invalid candidate relation endpoint")
-				}
-			} else if settings == nil || entityKindForID(settings, id) != typ {
-				return nil, fmt.Errorf("invalid candidate relation endpoint")
+				actualType = map[string]string{"characters": "character", "worldview": "worldview", "organizations": "organization"}[kind]
+			} else if settings != nil {
+				actualType = entityKindForID(settings, id)
+			}
+			switch {
+			case actualType == "":
+				conflicts = append(conflicts, fmt.Errorf("suggestion %d: unresolved relationship %s ID", i+1, endpoint))
+			case typ != actualType:
+				conflicts = append(conflicts, fmt.Errorf("suggestion %d: relationship %s_type must be %s", i+1, endpoint, actualType))
 			}
 		}
+	}
+	if len(conflicts) > 0 {
+		return nil, errors.Join(conflicts...)
 	}
 	out := make([]OutlineEntitySuggestion, 0, len(proposals))
 	for i, p := range proposals {
@@ -258,16 +270,28 @@ func GenerateOutlineEntitySuggestions(ctx context.Context, apiCfg *config.APICon
 			Suggestions []outlineEntityProposal `json:"suggestions"`
 		}
 		parsed := llm.ExtractJSON(cleanJSONResponse(raw))
+		stage := "decode"
 		var err error
-		if parsed == "" || json.Unmarshal([]byte(parsed), &response) != nil || response.Suggestions == nil {
+		switch {
+		case parsed == "":
+			err = fmt.Errorf("no JSON found")
+		case json.Unmarshal([]byte(parsed), &response) != nil:
 			err = fmt.Errorf("invalid suggestion JSON")
-		} else {
+		case response.Suggestions == nil:
+			err = fmt.Errorf("missing or null suggestions array")
+		default:
+			stage = "validate"
 			var suggestions []OutlineEntitySuggestion
 			suggestions, err = ValidateOutlineEntityProposals(state, settings, batch, response.Suggestions)
 			if err == nil {
 				return suggestions, nil
 			}
 		}
+		// Only fixed decoder and validator messages are safe for the default log.
+		devlog.Event("warn", "outline_entity_extraction_rejected",
+			"task_id", devlog.TaskID(ctx), "batch_id", batch.ID, "attempt", attempt+1,
+			"stage", stage, "reason", err.Error(), "output_bytes", len(raw),
+			"candidate_count", len(response.Suggestions))
 		if attempt == 0 {
 			prompt += outlineEntityCorrection(cfg.Language, err)
 		}
@@ -277,9 +301,9 @@ func GenerateOutlineEntitySuggestions(ctx context.Context, apiCfg *config.APICon
 
 func outlineEntityCorrection(lang string, err error) string {
 	if i18n.NormalizeLanguage(lang) == i18n.LangEN {
-		return "\nThe previous JSON failed validation (" + err.Error() + "). Return the complete corrected JSON. Keep exact evidence, valid IDs, and valid relationship endpoints; do not guess.\n"
+		return "\nThe previous JSON failed validation (" + err.Error() + "). Return the complete corrected JSON. Before returning it, check all updates for duplicates and every relationship endpoint against the registered data and your final candidate list. Omit any suggestion you cannot support with exact evidence or resolve to valid IDs.\n"
 	}
-	return "\n上次 JSON 校验失败（" + err.Error() + "）。请返回完整修正后的 JSON。证据必须准确，ID 和关系端点必须有效，不得猜测。\n"
+	return "\n上次 JSON 校验失败（" + err.Error() + "）。请返回完整修正后的 JSON。提交前检查全部修改是否重复，并用已登记资料和最终候选列表核对每个关系端点。省略没有精确证据或无法解析 ID 的候选。\n"
 }
 
 func RunOutlineEntitySuggestionCheck(ctx context.Context, apiCfg *config.APIConfig, cfg *config.Config, state *Progress, settings *ProjectSettings, batchID int, progressPath string, logger *sse.LogBroadcaster) error {

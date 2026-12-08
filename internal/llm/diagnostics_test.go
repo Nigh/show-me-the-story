@@ -154,11 +154,11 @@ func TestRequestDiagnosticsTrackFallbackAndOptionalOutput(t *testing.T) {
 					fmt.Fprintf(w, `{"error":{"message":%q,"code":"context_length_exceeded","type":"invalid_request_error"}}`, input+apiKey)
 					return
 				}
-				fmt.Fprintf(w, `{"choices":[{"message":{"content":%q},"finish_reason":"stop"}],"usage":{"prompt_tokens":12,"completion_tokens":3,"total_tokens":15}}`, output)
+				fmt.Fprintf(w, `{"choices":[{"message":{"content":%q},"finish_reason":"stop"}],"usage":{"prompt_tokens":12,"completion_tokens":3,"total_tokens":15,"prompt_tokens_details":{"cached_tokens":0},"prompt_cache_hit_tokens":5}}`, output)
 			}))
 			defer server.Close()
 			cfg := &config.APIConfig{BaseURL: server.URL + "/private-tenant", Model: "test-model", APIKey: apiKey, MaxTokens: 123}
-			ctx := devlog.WithTask(context.Background(), "task-real-42")
+			ctx := WithRequestAction(devlog.WithTask(context.Background(), "task-real-42"), AssistantChat)
 			got, err := CallAPIMessages(ctx, cfg, []Message{{Role: "user", Content: input}})
 			if err != nil || got != output || calls != 2 {
 				t.Fatalf("fallback content=%q calls=%d error=%v", got, calls, err)
@@ -184,7 +184,7 @@ func TestRequestDiagnosticsTrackFallbackAndOptionalOutput(t *testing.T) {
 					continue
 				}
 				id, _ := entry["request_id"].(string)
-				if id == "" || entry["task_id"] != "task-real-42" || entry["model"] != cfg.Model ||
+				if id == "" || entry["action"] != "assistant_chat" || entry["task_id"] != "task-real-42" || entry["model"] != cfg.Model ||
 					entry["endpoint"] != server.URL+"/[redacted]/v1/chat/completions" ||
 					entry["input_budget"] != float64(PromptInputBudget(cfg)) || entry["max_tokens"] != float64(cfg.MaxTokens) {
 					t.Fatalf("missing request correlation or metadata: %v", entry)
@@ -212,7 +212,7 @@ func TestRequestDiagnosticsTrackFallbackAndOptionalOutput(t *testing.T) {
 				} else {
 					successID = id
 					if entry["status_code"] != float64(200) || entry["result"] != "success" || entry["finish_reason"] != "stop" ||
-						entry["prompt_tokens"] != float64(12) || entry["completion_tokens"] != float64(3) || entry["total_tokens"] != float64(15) {
+						entry["prompt_tokens"] != float64(12) || entry["completion_tokens"] != float64(3) || entry["cached_prompt_tokens"] != float64(0) || entry["total_tokens"] != float64(15) {
 						t.Fatalf("wrong completion metadata: %v", entry)
 					}
 				}
@@ -241,4 +241,43 @@ func TestRequestDiagnosticsTrackFallbackAndOptionalOutput(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestStreamDiagnosticsReportCacheAndFirstContent(t *testing.T) {
+	t.Setenv("STORY_DIAGNOSTICS", "0")
+	dir := t.TempDir()
+	devlog.Init(dir, "test")
+	t.Cleanup(func() { devlog.Close() })
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[]}\n\n",
+			"data: {\"choices\":[{\"delta\":{\"content\":\"prose\"},\"finish_reason\":\"stop\"}]}\n\n",
+			"data: {\"choices\":[],\"usage\":{\"prompt_tokens\":512,\"prompt_cache_hit_tokens\":256}}\n\n",
+			"data: [DONE]\n\n")
+	}))
+	defer server.Close()
+	cfg := &config.APIConfig{BaseURL: server.URL, APIKey: "test-secret", Model: "fixture", MaxTokens: 32}
+	ctx := WithRequestAction(context.Background(), ChapterWriting)
+	_, err := CallAPIStreamMessages(ctx, cfg, []Message{{Role: "user", Content: "private-prompt"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(filepath.Join(dir, "app.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(strings.TrimSpace(string(body)), "\n") {
+		var entry map[string]any
+		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+			t.Fatal(err)
+		}
+		if entry["event"] == "llm_request_end" {
+			latency, ok := entry["first_chunk_ms"].(float64)
+			if entry["cached_prompt_tokens"] != float64(256) || entry["action"] != "chapter_writing" || !ok || latency < 0 {
+				t.Fatalf("missing stream metrics: %v", entry)
+			}
+			return
+		}
+	}
+	t.Fatal("missing request end event")
 }

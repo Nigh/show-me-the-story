@@ -67,14 +67,14 @@ func (t *TaskTokenUsage) beginCall(messages []Message) {
 	t.maybeEmit(true)
 }
 
-func (t *TaskTokenUsage) updateStreamContent(content string) {
+func (t *TaskTokenUsage) updateStreamContent(content string, first bool) {
 	if t == nil {
 		return
 	}
 	t.mu.Lock()
 	t.pendingCompletion = EstimateTokensFromRunes(utf8.RuneCountInString(content))
 	t.mu.Unlock()
-	t.maybeEmit(false)
+	t.maybeEmit(first)
 }
 
 func (t *TaskTokenUsage) finishCall(promptTokens, completionTokens int, hasUsage bool, messages []Message, output string) {

@@ -40,7 +40,7 @@ Then open `http://localhost:48091`.
 
 ### Connect a model
 
-Open global **API Settings** and enter these fields. The page is available even when no project is selected:
+Open **API Settings** at the bottom of the sidebar and enter these fields. The page is available even when no project is selected; use the sidebar **Switch / new project** button to choose or create a project afterward:
 
 | Field | What to enter |
 |---|---|
@@ -71,6 +71,8 @@ Use **Story Details** to manage the protagonist, key supporting characters, worl
 
 ### Step 2: Plan a small first batch
 
+You can start with a synopsis or prepare Story Details first. Existing characters, world rules, organizations, and relationships guide generation. If the check finds a direct contradiction, AI tries to correct it once before saving. If it persists, the task log identifies the chapter and setting, and the existing outline stays in place.
+
 In Outline, check the setup reminder for genre, style, and point of view. Open Story setup to fill anything missing, or explicitly continue with the existing defaults. Start with 3–6 chapters. Explain the events that must happen, the amount of progress, and where the batch should stop; a genre label alone is insufficient.
 
 Example:
@@ -81,9 +83,11 @@ Long-term direction could say that the sister ultimately turns out to have joine
 
 Review chapter goals, character introductions, clue order, and premature reveals. Suggestions for characters, worldview, organizations, and relations show their evidence and before/after values. Approve or ignore each item before it enters Story Details. When the page offers Confirm outline, confirm before writing. An outline does not generate prose automatically.
 
+In Outline data suggestions, accept or ignore entries individually, or use **Accept all and save** to save all pending suggestions together.
+
 ### Step 3: Generate and review one chapter
 
-Generate the current chapter in Writing. The task indicator shows preparation, sending, waiting for the model, receiving, post-processing, knowledge sync, or retry wait, along with elapsed time. During generation, a fixed preview shows the latest three paragraphs; the complete chapter returns when the task ends. Wait for the summary and related checks before making another change.
+Generate the current chapter in Writing. The task indicator shows preparation, sending, waiting for the model, receiving, post-processing, knowledge sync, or retry wait, along with elapsed time. During generation, a fixed preview shows the latest seven paragraphs; the complete chapter returns when the task ends. You can switch chapters and read accepted prose while writing runs. The reader follows the next chapter only when you are viewing the chapter being written. Wait for the summary and related checks before making another change.
 
 Review in this order:
 

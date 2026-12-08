@@ -30,9 +30,13 @@ type streamOptions struct {
 }
 
 type tokenUsage struct {
-	PromptTokens     int `json:"prompt_tokens"`
-	CompletionTokens int `json:"completion_tokens"`
-	TotalTokens      int `json:"total_tokens"`
+	PromptDetails struct {
+		Cached *int `json:"cached_tokens"`
+	} `json:"prompt_tokens_details"`
+	CacheHit         *int `json:"prompt_cache_hit_tokens"`
+	PromptTokens     int  `json:"prompt_tokens"`
+	CompletionTokens int  `json:"completion_tokens"`
+	TotalTokens      int  `json:"total_tokens"`
 }
 
 type Message struct {
@@ -335,11 +339,6 @@ func CallAPIMessagesSync(ctx context.Context, apiCfg *config.APIConfig, messages
 				tracker.SetPhase("waiting_model", 0)
 			}
 		},
-		GotFirstResponseByte: func() {
-			if tracker != nil {
-				tracker.SetPhase("receiving", 0)
-			}
-		},
 	}
 	req = req.WithContext(httptrace.WithClientTrace(req.Context(), trace))
 	resp, err := client.Do(req)
@@ -509,11 +508,6 @@ func CallAPIStreamMessages(ctx context.Context, apiCfg *config.APIConfig, messag
 				tracker.SetPhase("waiting_model", 0)
 			}
 		},
-		GotFirstResponseByte: func() {
-			if tracker != nil {
-				tracker.SetPhase("receiving", 0)
-			}
-		},
 	}
 	req = req.WithContext(httptrace.WithClientTrace(req.Context(), trace))
 	resp, err := client.Do(req)
@@ -565,9 +559,16 @@ func CallAPIStreamMessages(ctx context.Context, apiCfg *config.APIConfig, messag
 			}
 			if delta.Choices[0].Delta.Content != "" {
 				chunk := delta.Choices[0].Delta.Content
+				first := fullContent.Len() == 0
+				if first {
+					diagnostic.attrs = append(diagnostic.attrs, "first_chunk_ms", time.Since(diagnostic.started).Milliseconds())
+				}
 				fullContent.WriteString(chunk)
 				if tracker != nil {
-					tracker.updateStreamContent(fullContent.String())
+					tracker.updateStreamContent(fullContent.String(), first)
+					if first {
+						tracker.SetPhase("receiving", 0)
+					}
 				}
 				if onChunk != nil {
 					onChunk(chunk)

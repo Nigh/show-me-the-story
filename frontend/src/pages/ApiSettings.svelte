@@ -55,7 +55,7 @@
   }
 </script>
 
-<section class="space-y-4 max-w-3xl">
+<section class="api-settings-form space-y-4 mx-auto w-full max-w-2xl">
   <header>
     <h1 class="text-xl font-semibold">{$t('config.api.title')}</h1>
     <p class="text-sm text-base-content/65 mt-1">{$t('config.api.globalHint')}</p>
@@ -88,7 +88,7 @@
       <div class="sm:col-span-2"><label for="api-key" class="text-sm text-base-content/75 mb-1 block">{$t('config.api.key')}</label><input id="api-key" type="password" class="input input-sm w-full" bind:value={local.api_key} placeholder="sk-..." disabled={$taskRunning || testing} autocomplete="new-password" /></div>
     </div>
     {#if $apiTestResult}<p class="text-sm rounded-md border px-3 py-2 {$apiTestResult.ok ? 'border-success/40 bg-success/10 text-success' : 'border-error/40 bg-error/10 text-error'}" role="status">{$apiTestResult.ok ? $t('config.api.testResultOk', { model: $apiTestResult.model }) : $t('config.api.testResultFail', { error: $apiTestResult.error })}</p>{/if}
-    <div class="flex justify-end gap-2">
+    <div class="flex flex-wrap justify-end gap-2">
       <button class="btn btn-outline btn-sm" on:click={test} disabled={$taskRunning || testing}>{testing ? $t('config.api.testing') : $t('config.api.test')}</button>
       <button class="btn btn-primary btn-sm" on:click={save} disabled={$taskRunning || testing}>{$t('common.save')}</button>
     </div>

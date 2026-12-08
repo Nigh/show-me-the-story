@@ -86,7 +86,7 @@ func intSliceToStr(nums []int) []string {
 	return out
 }
 
-func generateOutlineChaptersOnly(ctx context.Context, apiCfg *config.APIConfig, cfg *config.Config, settings *ProjectSettings, template string, baseData map[string]string, logger *sse.LogBroadcaster) (OutlineResponse, error) {
+func generateOutlineChaptersOnly(ctx context.Context, apiCfg *config.APIConfig, cfg *config.Config, settings *ProjectSettings, template string, baseData map[string]string, addon string, logger *sse.LogBroadcaster) (OutlineResponse, error) {
 	data := mergeOutlinePromptData(baseData, cfg, settings)
 	systemPrompt := i18n.SystemPromptFor(cfg.Language, "outline_editor_json")
 	minLen, _ := calcOutlineLengthRange(cfg.Story.TargetWordsPerChapter)
@@ -94,12 +94,14 @@ func generateOutlineChaptersOnly(ctx context.Context, apiCfg *config.APIConfig, 
 	var lastChapters []OutlineChapter
 	var lastShort []int
 	for attempt := 0; attempt < outlineGenMaxAttempts; attempt++ {
-		userPrompt := finalizeOutlinePrompt(template, config.RenderPrompt(template, data), cfg, settings)
+		userPrompt := finalizeOutlinePrompt(template, config.RenderPrompt(template, data), cfg, settings) + addon
+		callCtx := ctx
 		if attempt > 0 {
+			callCtx = llm.WithRequestAction(ctx, llm.OutlineCorrection)
 			userPrompt += formatShortOutlineRetryFeedback(lastShort, minLen, cfg.Language)
 		}
 
-		rawResp := llm.CallAPIWithRetryLog(ctx, apiCfg, systemPrompt, userPrompt, logger)
+		rawResp := llm.CallAPIWithRetryLog(callCtx, apiCfg, systemPrompt, userPrompt, logger)
 		if rawResp == "" {
 			return OutlineResponse{}, fmt.Errorf("API 调用失败或被取消")
 		}

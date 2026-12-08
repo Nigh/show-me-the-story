@@ -143,7 +143,7 @@ try {
     });
     for (const pageName of ['writing', 'outline']) {
       await page.goto(`${baseURL}/#${pageName}`, { waitUntil: 'networkidle' });
-      await page.getByText(story.title, { exact: true }).first().waitFor();
+      await page.locator('.app-project-title').filter({ hasText: story.title }).first().waitFor();
       if (pageName === 'writing') {
         await page.getByText(chapters[1].title, { exact: true }).locator('..').click();
         await page.getByText(chapters[2].title, { exact: true }).first().locator('..').click();
