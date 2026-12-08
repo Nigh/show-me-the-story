@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 	"showmethestory/internal/fsutil"
 	"showmethestory/internal/sse"
 	"showmethestory/internal/story"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -50,6 +52,52 @@ func factHandlers(t *testing.T) *Handlers {
 	story.SyncChapterBlocks(&h.state.Chapters[0])
 	h.state.MemoryEntries = []story.MemoryEntry{{ID: 1, Content: "Alice has a scar", References: []story.MemoryReference{{Chapter: 1, BlockID: 1, Quote: "Alice has a scar.", ContentRev: story.ChapterRevision(h.state.Chapters[0])}}}}
 	return h
+}
+
+func TestKnowledgeStatusAfterClearingChapterContent(t *testing.T) {
+	h := factHandlers(t)
+	ch := &h.state.Chapters[0]
+	ch.Outline = "Alice enters the city."
+	h.settings.Characters = []story.Character{{ID: "c_1", Name: "Alice"}}
+	h.settings.StoryChanges = []story.SettingChange{
+		{ID: 1, Kind: "characters", EntityID: "c_1", Status: "applied", SourceKind: "outline",
+			SourceRevision: story.OutlineChapterRevision(*ch), Source: story.MemoryReference{Chapter: 1, Quote: "Alice"}},
+	}
+	if _, err := story.DeleteFrontierChapter(h.state, h.progressPath); err != nil {
+		t.Fatal(err)
+	}
+
+	checkPending := func(want []int) {
+		t.Helper()
+		res := httptest.NewRecorder()
+		h.GetKnowledge(res, httptest.NewRequest(http.MethodGet, "/api/knowledge?chapter=1", nil))
+		var data struct {
+			Pending []int               `json:"pending_chapters"`
+			Facts   []story.MemoryEntry `json:"facts"`
+		}
+		if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &data) != nil {
+			t.Fatalf("unexpected knowledge response: %d %s", res.Code, res.Body)
+		}
+		if !slices.Equal(data.Pending, want) || len(data.Facts) != 0 {
+			t.Fatalf("pending = %v, want %v; cleared chapter fact count = %d", data.Pending, want, len(data.Facts))
+		}
+	}
+
+	checkPending(nil)
+	if err := story.SyncPendingKnowledge(context.Background(), h.apiCfg, h.cfg, h.state, h.settings, h.progressPath, h.logger); err != nil {
+		t.Fatal(err)
+	}
+	if h.settings.StoryChanges[0].Status != "applied" || len(h.settings.Characters) != 1 {
+		t.Fatal("clearing prose removed an unchanged outline-sourced setting")
+	}
+	checkPending(nil)
+
+	h.state.Chapters = append(h.state.Chapters, story.ChapterState{Num: 2, Status: story.StatusAccepted, Content: "Alice finds a letter.", KnowledgeTracked: true})
+	checkPending([]int{2})
+
+	// A real outline change still needs to be reconciled.
+	h.state.Chapters[0].Outline = "Alice stays home."
+	checkPending([]int{2, 1})
 }
 
 func TestSelectedSettingsRevision(t *testing.T) {

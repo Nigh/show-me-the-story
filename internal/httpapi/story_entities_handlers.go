@@ -32,19 +32,12 @@ func (h *Handlers) GetStoryHistory(w http.ResponseWriter, r *http.Request) {
 		if chapter > 0 && change.Source.Chapter != chapter {
 			continue
 		}
+		stale := !story.SettingSourceLive(h.state, change)
 		if change.SourceKind == "" {
 			change.SourceKind = "body"
 		}
 		if change.SourceRevision == "" {
 			change.SourceRevision = change.Source.ContentRev
-		}
-		idx := story.FindChapterIdx(h.state, change.Source.Chapter)
-		stale := idx < 0
-		if !stale && change.SourceKind == "outline" {
-			stale = story.OutlineChapterRevision(h.state.Chapters[idx]) != change.SourceRevision
-		}
-		if !stale && change.SourceKind == "body" {
-			stale = !story.ReferenceLive(h.state, change.Source)
 		}
 		quote := []rune(change.Source.Quote)
 		if len(quote) > 240 {
