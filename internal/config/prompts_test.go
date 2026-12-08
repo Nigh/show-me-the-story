@@ -1,6 +1,9 @@
 package config
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -36,6 +39,61 @@ func TestChapterWritingTemplatePrefixAndOverrides(t *testing.T) {
 			saved.ApplyDefaults(lang)
 			if saved.ChapterWriting != "Custom {{.ChapterOutline}}" {
 				t.Fatal("default replaced the saved template")
+			}
+		})
+	}
+}
+
+func TestLoadConfigUpgradesLegacyBuiltInChapterTemplate(t *testing.T) {
+	for _, lang := range []string{"zh", "en"} {
+		t.Run(lang, func(t *testing.T) {
+			legacy, err := os.ReadFile(filepath.Join("testdata", "chapter-writing-legacy-"+lang+".txt"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(t.TempDir(), "config.json")
+			data, err := json.Marshal(&Config{Language: lang, Prompts: PromptsConfig{ChapterWriting: string(legacy)}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+
+			cfg, err := LoadConfig(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.Prompts.ChapterWriting != DefaultPromptsForLang(lang).ChapterWriting {
+				t.Fatal("legacy built-in template was not upgraded")
+			}
+			saved, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var persisted Config
+			if err := json.Unmarshal(saved, &persisted); err != nil {
+				t.Fatal(err)
+			}
+			if persisted.Prompts.ChapterWriting != cfg.Prompts.ChapterWriting {
+				t.Fatal("upgraded template was not persisted")
+			}
+
+			custom := string(legacy) + "\nAuthor addition"
+			customPath := filepath.Join(t.TempDir(), "config.json")
+			customData, err := json.Marshal(&Config{Language: lang, Prompts: PromptsConfig{ChapterWriting: custom}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(customPath, customData, 0600); err != nil {
+				t.Fatal(err)
+			}
+			customConfig, err := LoadConfig(customPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if customConfig.Prompts.ChapterWriting != custom {
+				t.Fatal("custom template was overwritten")
 			}
 		})
 	}

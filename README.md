@@ -18,7 +18,7 @@ You decide the story’s rules and direction. Those rules may be realistic or en
 
 ![Batch outline planning](docs/screenshots/en/outline.webp)
 
-New projects and empty chapter-writing templates use a cache-friendly order for writing instructions. Existing nonempty templates keep their saved order.
+New projects use a cache-friendly chapter-writing prompt. Existing projects saved with the previous built-in prompt are upgraded on load; customized prompts are preserved.
 
 ## First run
 
