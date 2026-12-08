@@ -68,7 +68,7 @@ One sans-serif family serves interface text. Body copy is 16px with relaxed lead
 
 ## Layout
 
-At 1280px and above the application uses navigation, primary workspace, and assistant columns. From 1024px to 1279px the assistant becomes a drawer. Below 1024px both navigation and assistant become drawers; below 768px fixed two-column editors stack into one column. The main workspace always uses `min-width: 0` and independent vertical scrolling. The header title has no truncation cap and may wrap; responsive drawers are positioned within the workspace so header height may grow safely.
+The full-height sidebar stays visible at every viewport width, including the project picker. It holds the app title and version at the top and the API and language controls at the bottom. Project-only controls are disabled until a project is open. The left-aligned project header shows the bracketed book title, project language, phase, and chapter progress. Long titles wrap. Below 1280px the assistant becomes a drawer within the workspace. Below 768px fixed two-column editors stack. The workspace uses `min-width: 0` and independent vertical scrolling.
 
 ## Elevation & Depth
 

@@ -40,7 +40,7 @@ Then open `http://localhost:48091`.
 
 ### Connect a model
 
-Open global **API Settings** and enter these fields. The page is available even when no project is selected:
+Open **API Settings** at the bottom of the sidebar and enter these fields. The page is available even when no project is selected; use the sidebar **Switch / new project** button to choose or create a project afterward:
 
 | Field | What to enter |
 |---|---|
@@ -70,6 +70,8 @@ Example:
 Use **Story Details** to manage the protagonist, key supporting characters, worldview, organizations, and relations. You do not need every subplot before starting. Motivation and ability limits often help consistency more than lengthy appearance descriptions. You may ask AI to generate initial settings, but review the result.
 
 ### Step 2: Plan a small first batch
+
+You can start with a synopsis or prepare Story Details first. Existing characters, world rules, organizations, and relationships guide generation. If the check finds a direct contradiction, AI tries to correct it once before saving. If it persists, the task log identifies the chapter and setting, and the existing outline stays in place.
 
 In Outline, check the setup reminder for genre, style, and point of view. Open Story setup to fill anything missing, or explicitly continue with the existing defaults. Start with 3–6 chapters. Explain the events that must happen, the amount of progress, and where the batch should stop; a genre label alone is insufficient.
 

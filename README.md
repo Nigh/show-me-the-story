@@ -22,12 +22,14 @@ You decide the story’s rules and direction. Those rules may be realistic or en
 
 1. Download a release for your system, extract it into a directory you intend to keep, and launch it.
 2. Open `http://localhost:48090` and create a Chinese or English project.
-3. Open global **API Settings** and enter the API address, model identifier, and API key. Test the connection and save. You can do this before selecting a project. Use the exact model identifier supplied by your provider.
+3. Open **API Settings** at the bottom of the sidebar and enter the API address, model identifier, and API key. Test the connection and save. You can do this before selecting a project; use the sidebar **Switch / new project** button to choose or create one afterward. Use the exact model identifier supplied by your provider.
 
 The API model field accepts both dropdown suggestions and custom names. Use **Load models**, or test the connection successfully, to retrieve models from the configured endpoint; unavailable model lists do not prevent manual entry.
 4. In **Story setup**, save the genre, title, target chapter length, style, and point of view. Manage characters, worldview, organizations, and relations together in **Story Details**.
-5. In Outline, enter a synopsis and chapter count (1–36) for the first batch. Generate and review it. Suggestions show evidence and before/after changes; approve each item before it enters Story Details. If the page offers Confirm outline, confirm before writing.
+5. In Outline, enter a synopsis and chapter count (1–36) for the first batch. Generate and review it. Suggestions show evidence and before/after changes; approve each item before it enters Story Details. If the page offers Confirm outline, confirm before writing. Saved story details guide generation, and the batch is saved only after the setting check passes.
 6. In Writing, generate one chapter, read and revise it, then accept it before continuing.
+
+The top task bar shows the current phase and separate input and output token counts. Open **Task log** there for details.
 
 In Writing, **Restart chapter** clears the writing-frontier chapter’s prose and summary while keeping its outline. Confirm the scope and back up first; chapter-only facts are removed, while author settings remain.
 

@@ -5,7 +5,6 @@
   import { navigate } from '../lib/router.js';
   import { t } from '../lib/i18n/index.js';
   import { countProseUnits } from '../lib/proseUnits.js';
-  import TaskTokenBadge from '../components/TaskTokenBadge.svelte';
   import KnowledgePanel from '../components/KnowledgePanel.svelte';
   import StoryDataSummary from '../components/StoryDataSummary.svelte';
   import { streamingPreviewText } from '../lib/streamPreview.js';
@@ -232,7 +231,6 @@
   // Stream preview is a fixed tail window; full chapter remains in the normal reader after completion.
   $: displayContent = isStreamingThis ? streamingPreviewText($streamingContent) : chapterContent;
   $: chapterWordCount = ch?.word_count || (chapterContent ? countProseUnits(chapterContent) : 0);
-  $: showTaskTokens = $taskRunning && isCurrent;
   $: totalWords = chapters.reduce((sum, c) => sum + (c.word_count || 0), 0);
 
   $: foreshadows = p?.foreshadows || [];
@@ -643,9 +641,7 @@
               <div class="flex items-center gap-2 flex-wrap">
                 <h2 class="card-title text-base flex-1 min-w-0">{$t('writing.chapter.title', { num: ch.num, title: ch.title })}</h2>
                 <span class="badge badge-sm {statusMeta[ch.status]?.cls || 'badge-ghost'}">{statusMeta[ch.status]?.label || ch.status}</span>
-                {#if showTaskTokens}
-                  <TaskTokenBadge className="text-xs text-base-content/65 font-mono" />
-                {:else if chapterWordCount > 0}
+                {#if chapterWordCount > 0}
                   <span class="text-xs text-base-content/65">{$t('writing.chapter.words', { n: chapterWordCount.toLocaleString() })}</span>
                 {/if}
               </div>

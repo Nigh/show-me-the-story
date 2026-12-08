@@ -239,3 +239,87 @@ func TestBatchDefaultTemplatesUseCurrentInputs(t *testing.T) {
 		})
 	}
 }
+
+func TestBatchSettingsCorrection(t *testing.T) {
+	for _, outcome := range []string{"corrected", "persistent", "bad evidence", "cancelled"} {
+		t.Run(outcome, func(t *testing.T) {
+			cfg := config.DefaultConfigForLang("en")
+			cfg.Prompts.ContinuationOutlineGeneration = "CUSTOM"
+			state := &Progress{Title: "Book"}
+			path := filepath.Join(t.TempDir(), "progress.json")
+			settings := &ProjectSettings{
+				Characters:    []Character{{ID: "c1", Name: "Ira", Abilities: "cannot cast spells"}},
+				Worldview:     []WorldviewEntry{{ID: "w1", Name: "Moon law", Description: "moonlight stops magic"}},
+				Organizations: []Organization{{ID: "o1", Name: "Glass Guild"}},
+				Relations:     []Relation{{ID: "r1", SourceID: "c1", TargetID: "o1", Label: "owes allegiance"}},
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			calls := 0
+			badDraft := strings.Replace(batchAnswer(1, 1), "具体情节", "Ira casts a spell.", 1)
+			conflict := `{"conflicts":[{"chapter":1,"setting_id":"c1","field":"abilities","outline_quote":"Ira casts a spell.","setting_quote":"cannot cast spells"}]}`
+			api := batchAPI(t, func(prompt string) string {
+				calls++
+				switch calls {
+				case 1:
+					for _, value := range []string{"CUSTOM", "cannot cast spells", "moonlight stops magic", "Glass Guild", "owes allegiance"} {
+						if !strings.Contains(prompt, value) {
+							t.Errorf("missing %q in generation prompt", value)
+						}
+					}
+					return badDraft
+				case 2:
+					if outcome == "cancelled" {
+						cancel()
+					}
+					if outcome == "bad evidence" {
+						return strings.Replace(conflict, "cannot cast spells", "cannot walk", 1)
+					}
+					return conflict
+				case 3:
+					if !strings.Contains(prompt, "Correct the following setting conflicts") || !strings.Contains(prompt, "Ira casts a spell.") {
+						t.Error("correction missing actionable evidence")
+					}
+					if outcome == "persistent" {
+						return badDraft
+					}
+					return batchAnswer(1, 1)
+				case 4:
+					if outcome == "persistent" {
+						return conflict
+					}
+					return `{"conflicts":[]}`
+				default:
+					return `{"suggestions":[]}`
+				}
+			})
+			err := GenerateOutlineBatch(ctx, api, cfg, state, settings, OutlineBatchRequest{ChapterCount: 1, Synopsis: "A journey begins"}, path, sse.NewLogBroadcaster())
+			if outcome == "corrected" {
+				if err != nil || len(state.Chapters) != 1 || strings.Contains(state.Chapters[0].Outline, "Ira casts") {
+					t.Fatalf("corrected outline not saved: %v", err)
+				}
+				return
+			}
+			if err == nil || len(state.Chapters) != 0 {
+				t.Fatalf("unverified outline reached memory: %v", err)
+			}
+			saved, err := LoadProgress(path)
+			if err != nil || len(saved.Chapters) != 0 || len(saved.OutlineBatches) != 0 {
+				t.Fatalf("expected no unverified batch on disk: %v", err)
+			}
+		})
+	}
+}
+
+func TestBatchSettingsRetrievalWithinBudget(t *testing.T) {
+	settings := &ProjectSettings{Characters: []Character{{ID: "c1", Name: "Ira", Abilities: "cannot cast spells"}}}
+	for i := 0; i < 12; i++ {
+		settings.Worldview = append(settings.Worldview, WorldviewEntry{
+			ID: fmt.Sprint(i), Name: "Unrelated", Description: strings.Repeat("moonlight ", 100),
+		})
+	}
+	selected := batchSettings(settings, "Ira begins a journey")
+	if len(selected.Characters) != 1 || len(selected.Worldview) != 0 {
+		t.Fatalf("oversized library did not use relevant settings: %+v", selected)
+	}
+}

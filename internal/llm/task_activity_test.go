@@ -15,6 +15,8 @@ import (
 func TestStreamingRequestReportsHTTPPhases(t *testing.T) {
 	requestReceived := make(chan struct{})
 	firstChunkSent := make(chan struct{})
+	metadataSent := make(chan struct{})
+	sendContent := make(chan struct{})
 	startResponse := make(chan struct{})
 	finishResponse := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -27,6 +29,10 @@ func TestStreamingRequestReportsHTTPPhases(t *testing.T) {
 		<-startResponse
 		w.Header().Set("Content-Type", "text/event-stream")
 		flusher := w.(http.Flusher)
+		fmt.Fprint(w, `data: {"choices":[{"delta":{"role":"assistant"}}]}`+"\n\n")
+		flusher.Flush()
+		close(metadataSent)
+		<-sendContent
 		fmt.Fprint(w, `data: {"choices":[{"delta":{"content":"hello"}}]}`+"\n\n")
 		flusher.Flush()
 		close(firstChunkSent)
@@ -54,6 +60,11 @@ func TestStreamingRequestReportsHTTPPhases(t *testing.T) {
 			close(startResponse)
 		}
 		select {
+		case <-sendContent:
+		default:
+			close(sendContent)
+		}
+		select {
 		case <-finishResponse:
 		default:
 			close(finishResponse)
@@ -67,6 +78,25 @@ func TestStreamingRequestReportsHTTPPhases(t *testing.T) {
 	}
 	waitForPhase(t, logger, "waiting_model")
 	close(startResponse)
+	select {
+	case <-metadataSent:
+	case <-time.After(5 * time.Second):
+		t.Fatal("response metadata was not sent")
+	}
+	timer := time.NewTimer(25 * time.Millisecond)
+	defer timer.Stop()
+waiting:
+	for {
+		select {
+		case event := <-events:
+			if activity, ok := event.Data.(*sse.TaskActivitySnapshot); ok && activity.Phase == "receiving" {
+				t.Fatal("response metadata was reported as model output")
+			}
+		case <-timer.C:
+			break waiting
+		}
+	}
+	close(sendContent)
 	select {
 	case <-firstChunkSent:
 	case <-time.After(5 * time.Second):
@@ -84,15 +114,22 @@ func TestStreamingRequestReportsHTTPPhases(t *testing.T) {
 	}
 	waitForPhase(t, logger, "post_processing")
 	seen := map[string]bool{}
+	tokenEvents := 0
 	for len(events) > 0 {
 		event := <-events
+		if event.Event == "token_usage" {
+			tokenEvents++
+		}
 		if event.Event == "task_activity" {
 			if activity, ok := event.Data.(*sse.TaskActivitySnapshot); ok {
 				seen[activity.Phase] = true
 			}
 		}
 	}
-	for _, phase := range []string{"preparing", "sending", "waiting_model", "receiving", "post_processing"} {
+	if tokenEvents < 2 {
+		t.Fatal("expected immediate first-output usage and final usage")
+	}
+	for _, phase := range []string{"receiving", "post_processing"} {
 		if !seen[phase] {
 			t.Fatalf("missing %s activity phase in %v", phase, seen)
 		}

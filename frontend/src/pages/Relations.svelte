@@ -4,6 +4,7 @@
   import { settings } from '../lib/stores.js';
   import { t, uiLocale } from '../lib/i18n/index.js';
   import { layoutParams, fitTransform, kineticEnergy, cameraFrame } from '../lib/forceGraphLayout.js';
+  import { arrangeEdgeLabels } from '../lib/edgeLabelLayout.js';
 
   let canvas;
   let container;
@@ -29,6 +30,8 @@
       this.panY = 0;
       this.alpha = 1;
       this.needsFit = true;
+      this.labelsDirty = true;
+      this.labelPositions = new Map();
       this.cameraTransition = null;
       this.params = layoutParams(1);
       this.running = true;
@@ -85,6 +88,7 @@
           this.edges.push({ source: o.id, target: mid, label: memberEdgeLabel });
         });
       });
+      this.labelsDirty = true;
 
       if (structureChanged) {
         this.alpha = 1;
@@ -145,7 +149,9 @@
           this.dragging.vx = 0;
           this.dragging.vy = 0;
           this.wake(0.25);
+          this.labelsDirty = true;
         }
+        const previousHovering = this.hovering;
         this.hovering = null;
         for (let i = this.nodes.length - 1; i >= 0; i--) {
           if (Math.hypot(this.nodes[i].x - p.x, this.nodes[i].y - p.y) < this.nodes[i].r + 4) {
@@ -153,10 +159,11 @@
             break;
           }
         }
+        if (previousHovering !== this.hovering) this.labelsDirty = true;
         c.style.cursor = this.hovering ? 'pointer' : 'default';
       });
       c.addEventListener('mouseup', () => { this.dragging = null; });
-      c.addEventListener('mouseleave', () => { this.dragging = null; this.hovering = null; });
+      c.addEventListener('mouseleave', () => { this.dragging = null; this.hovering = null; this.labelsDirty = true; });
       c.addEventListener('wheel', e => {
         e.preventDefault();
         const r = c.getBoundingClientRect();
@@ -174,6 +181,7 @@
       if (!this.running) return;
       this.simulate();
       this.animateCamera(now);
+      if (this.labelsDirty) this.layoutEdgeLabels();
       this.draw();
       requestAnimationFrame(() => this.tick());
     }
@@ -185,6 +193,7 @@
         }
         return;
       }
+      this.labelsDirty = true;
       const nodes = this.nodes;
       const { restLength, repulsion, centerPull } = this.params;
       const k = 0.01;
@@ -228,6 +237,28 @@
         this.alpha = 0;
       }
     }
+    layoutEdgeLabels() {
+      const byId = new Map(this.nodes.map(n => [n.id, n]));
+      const ctx = this.ctx;
+      ctx.save();
+      ctx.font = 'bold 13px sans-serif';
+      const labels = this.edges.flatMap(edge => {
+        const source = byId.get(edge.source), target = byId.get(edge.target);
+        if (!edge.label || !source || !target) return [];
+        return [{
+          edge,
+          x: (source.x + target.x) / 2,
+          y: (source.y + target.y) / 2 - 5,
+          dx: target.x - source.x,
+          dy: target.y - source.y,
+          width: ctx.measureText(edge.label).width,
+          connected: this.hovering && (edge.source === this.hovering.id || edge.target === this.hovering.id),
+        }];
+      }).sort((a, b) => Number(b.connected) - Number(a.connected));
+      this.labelPositions = new Map(arrangeEdgeLabels(labels).map(label => [label.edge, label]));
+      ctx.restore();
+      this.labelsDirty = false;
+    }
     nodePath(ctx, n, pad = 0) {
       ctx.beginPath();
       if (n.type === 'organization') {
@@ -267,11 +298,20 @@
         ctx.lineWidth = connected ? 2.5 : 1.5;
         ctx.beginPath(); ctx.moveTo(s.x, s.y); ctx.lineTo(t.x, t.y); ctx.stroke();
         if (e.label) {
-          const mx = (s.x + t.x) / 2, my = (s.y + t.y) / 2;
-          ctx.fillStyle = connected ? '#cdd6ff' : '#9aa0b5';
+          const position = this.labelPositions.get(e);
+          if (!position?.visible) continue;
+          ctx.globalAlpha = connected ? 1 : (hov ? 0.1 : 0.3);
           ctx.font = connected ? 'bold 13px sans-serif' : '12px sans-serif';
           ctx.textAlign = 'center';
-          ctx.fillText(e.label, mx, my - 5);
+          ctx.textBaseline = 'middle';
+          if (connected) {
+            ctx.fillStyle = 'rgba(24, 29, 48, 0.94)';
+            ctx.fillRect(position.x - position.width / 2, position.y - position.height / 2, position.width, position.height);
+            ctx.fillStyle = '#e2e8ff';
+          } else {
+            ctx.fillStyle = '#b2bad0';
+          }
+          ctx.fillText(e.label, position.x, position.y);
         }
       }
       ctx.globalAlpha = 1;
@@ -306,7 +346,7 @@
   }
 
   onMount(async () => {
-    memberEdgeLabel = $t('config.rel.memberEdge');
+    memberEdgeLabel = $t('relations.edge.member');
     try { settings.set(await api('GET', '/api/settings')); } catch (e) {}
     initGraph();
     window.addEventListener('resize', handleResize);
@@ -314,7 +354,7 @@
 
   // Refresh graph when UI locale changes so the embedded "member of" edge label tracks language.
   $: if ($uiLocale) {
-    const next = $t('config.rel.memberEdge');
+    const next = $t('relations.edge.member');
     if (next !== memberEdgeLabel) {
       memberEdgeLabel = next;
       if (graph && $settings) graph.updateData($settings);

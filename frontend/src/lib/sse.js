@@ -220,11 +220,13 @@ export function connectSSE() {
 
   eventSource.addEventListener('token_usage', e => {
     const d = JSON.parse(e.data);
+    taskEventVersion++;
     taskTokenUsage.set(d);
   });
 
   eventSource.addEventListener('task_activity', e => {
     const activity = JSON.parse(e.data);
+    taskEventVersion++;
     taskActivity.set(activity?.phase ? activity : null);
     if (activity?.task) currentTaskName.set(taskLabel(activity.task));
   });

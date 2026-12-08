@@ -28,6 +28,8 @@ walk(parse(chat).html, {
 });
 assert.ok(sessionExpression, 'empty chat title must use the UI locale');
 assert.deepEqual(Object.keys(zh).sort(), Object.keys(en).sort(), 'catalog keys must match');
+assert.equal(zh['relations.edge.member'], '成员');
+assert.equal(en['relations.edge.member'], 'Member of');
 for (const scope of skillScopes) {
   assert.notEqual(zh[`skills.scope.${scope}`], undefined, `missing Chinese label for ${scope}`);
   assert.notEqual(en[`skills.scope.${scope}`], undefined, `missing English label for ${scope}`);
