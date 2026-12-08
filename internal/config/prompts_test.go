@@ -51,6 +51,7 @@ func TestLoadConfigUpgradesLegacyBuiltInChapterTemplate(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			legacy = []byte(strings.ReplaceAll(string(legacy), "\r\n", "\n"))
 			path := filepath.Join(t.TempDir(), "config.json")
 			data, err := json.Marshal(&Config{Language: lang, Prompts: PromptsConfig{ChapterWriting: string(legacy)}})
 			if err != nil {
