@@ -950,7 +950,7 @@ export default {
   'proofread.boundary': '自动校订只改善语言表达，不改变剧情、事实、伏笔或段落结构；需要判断和结构改动的问题会留在报告中。',
   'proofread.preferences': '可选风格偏好（不能要求改动剧情）',
   'proofread.apply': '自动校订全文',
-  'proofread.analyze': '生成交互式报告',
+  'proofread.analyze': '交互式校订全文',
   'proofread.started': '任务已开始',
   'proofread.applyConfirm': '将按原段落逐章校订全文。修改后本项目不能恢复写作，是否继续？',
   'proofread.analyzeConfirm': '将分析全文并生成需要人工处理的问题报告，是否继续？',
