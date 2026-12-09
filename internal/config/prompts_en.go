@@ -3,26 +3,7 @@ package config
 // DefaultPromptsEN holds English versions of every prompt template.
 // Used when a project's language is set to "en".
 var DefaultPromptsEN = PromptsConfig{
-	ChapterWriting: `Write the prose for chapter {{.ChapterNum}} of the novel "{{.Title}}".
-
-[Core writing prompt]
-{{.CorePrompt}}
-
-[Synopsis]
-{{.StorySynopsis}}
-
-[Story-so-far (rolling recap of recent chapters — continue from this state strictly)]
-{{.HistorySummary}}
-
-{{.PreviousEnding}}{{.Foreshadows}}{{.Memory}}{{.OutlineConstraints}}[Task for this chapter]
-Chapter title: "{{.ChapterTitle}}"
-Outline: {{.ChapterOutline}}
-
-[Writing style] {{.WritingStyle}}
-[Narrative POV] {{.WritingPOV}}
-{{.CharacterContext}}
-{{.WorldviewContext}}
-Writing rules:
+	ChapterWriting: `Writing rules:
 1. Strictly continue from the character states, timeline, and established facts in the story-so-far. Do not contradict them.
 2. Stay inside this chapter's outline. Do not borrow material from later chapters.
 3. Do NOT preemptively introduce characters, first meetings, identity reveals, or other one-time events that the outline assigns to later chapters — and do not hint at or spoil them.
@@ -33,7 +14,27 @@ Writing rules:
 8. Close on a natural cliffhanger or emotional hook. Do not write meta lines like "to be continued".
 9. Keep the narrative POV strictly consistent: follow [Narrative POV] throughout; do not switch person or viewpoint subject unless the POV spec explicitly allows alternation.
 10. Chapter length must stay within {{.TargetWordsMin}}–{{.TargetWordsMax}} words (target {{.TargetWords}}). Exceeding the upper limit is unacceptable. Cover only this chapter's outline — compress description rather than advancing into later chapters.
-11. Output ONLY the chapter prose — no chapter title, chapter number, outline recap, author notes, dividers, or meta lines such as "Chapter X", "(Chapter X text)", "End of chapter", "To be continued", "Here is the revised chapter", "Below is the full text". Do not add any preamble before the prose or any summary after it.`,
+11. Output ONLY the chapter prose — no chapter title, chapter number, outline recap, author notes, dividers, or meta lines such as "Chapter X", "(Chapter X text)", "End of chapter", "To be continued", "Here is the revised chapter", "Below is the full text". Do not add any preamble before the prose or any summary after it.
+
+[Writing style] {{.WritingStyle}}
+[Narrative POV] {{.WritingPOV}}
+
+[Core writing prompt]
+{{.CorePrompt}}
+
+[Synopsis]
+{{.StorySynopsis}}
+
+[Story-so-far (rolling recap of recent chapters — continue from this state strictly)]
+{{.HistorySummary}}
+
+{{.CharacterContext}}
+{{.WorldviewContext}}
+
+{{.Foreshadows}}{{.Memory}}{{.OutlineConstraints}}{{.PreviousEnding}}[Task for this chapter]
+Write the prose for chapter {{.ChapterNum}} of the novel "{{.Title}}".
+Chapter title: "{{.ChapterTitle}}"
+Outline: {{.ChapterOutline}}`,
 
 	ChapterRevision: `You are the author of this novel. Revise chapter {{.ChapterNum}} "{{.ChapterTitle}}" according to the feedback below.
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"showmethestory/internal/config"
+	"showmethestory/internal/fsutil"
 	"showmethestory/internal/i18n"
 	"showmethestory/internal/llm"
 	"showmethestory/internal/sse"
@@ -85,7 +86,7 @@ func intSliceToStr(nums []int) []string {
 	return out
 }
 
-func generateOutlineChaptersOnly(ctx context.Context, apiCfg *config.APIConfig, cfg *config.Config, settings *ProjectSettings, template string, baseData map[string]string, logger *sse.LogBroadcaster) (OutlineResponse, error) {
+func generateOutlineChaptersOnly(ctx context.Context, apiCfg *config.APIConfig, cfg *config.Config, settings *ProjectSettings, template string, baseData map[string]string, addon string, logger *sse.LogBroadcaster) (OutlineResponse, error) {
 	data := mergeOutlinePromptData(baseData, cfg, settings)
 	systemPrompt := i18n.SystemPromptFor(cfg.Language, "outline_editor_json")
 	minLen, _ := calcOutlineLengthRange(cfg.Story.TargetWordsPerChapter)
@@ -93,12 +94,14 @@ func generateOutlineChaptersOnly(ctx context.Context, apiCfg *config.APIConfig, 
 	var lastChapters []OutlineChapter
 	var lastShort []int
 	for attempt := 0; attempt < outlineGenMaxAttempts; attempt++ {
-		userPrompt := finalizeOutlinePrompt(template, config.RenderPrompt(template, data), cfg, settings)
+		userPrompt := finalizeOutlinePrompt(template, config.RenderPrompt(template, data), cfg, settings) + addon
+		callCtx := ctx
 		if attempt > 0 {
+			callCtx = llm.WithRequestAction(ctx, llm.OutlineCorrection)
 			userPrompt += formatShortOutlineRetryFeedback(lastShort, minLen, cfg.Language)
 		}
 
-		rawResp := llm.CallAPIWithRetryLog(ctx, apiCfg, systemPrompt, userPrompt, logger)
+		rawResp := llm.CallAPIWithRetryLog(callCtx, apiCfg, systemPrompt, userPrompt, logger)
 		if rawResp == "" {
 			return OutlineResponse{}, fmt.Errorf("API 调用失败或被取消")
 		}
@@ -219,6 +222,10 @@ func ReviseOutlineAction(ctx context.Context, apiCfg *config.APIConfig, cfg *con
 	if err := EnsureNarrativeCheckpoints(ctx, apiCfg, cfg, state, progressPath, logger); err != nil {
 		return err
 	}
+	beforeRevisions := make(map[int]string, len(state.Chapters))
+	for _, chapter := range state.Chapters {
+		beforeRevisions[chapter.Num] = OutlineChapterRevision(chapter)
+	}
 
 	if err := reviseOutline(ctx, apiCfg, cfg, state, settings, feedback, progressPath, cfgPath, logger); err != nil {
 		return fmt.Errorf("修订大纲失败: %w", err)
@@ -230,7 +237,26 @@ func ReviseOutlineAction(ctx context.Context, apiCfg *config.APIConfig, cfg *con
 		return fmt.Errorf("保存进度失败: %w", err)
 	}
 
-	runOutlinePostProcessChecks(ctx, apiCfg, cfg, state, settings, progressPath, logger)
+	runOutlinePostProcessChecks(ctx, apiCfg, cfg, state, progressPath, logger)
+	changedChapters := map[int]bool{}
+	for _, chapter := range state.Chapters {
+		if beforeRevisions[chapter.Num] != OutlineChapterRevision(chapter) {
+			changedChapters[chapter.Num] = true
+		}
+	}
+	for _, batch := range state.OutlineBatches {
+		changed := false
+		for chapterNum := batch.StartCh; chapterNum <= batch.EndCh; chapterNum++ {
+			changed = changed || changedChapters[chapterNum]
+		}
+		if changed {
+			if err := RunOutlineEntitySuggestionCheck(ctx, apiCfg, cfg, state, settings, batch.ID, progressPath, logger); err != nil {
+				if _, ok := fsutil.AsSaveError(err); ok {
+					return err
+				}
+			}
+		}
+	}
 
 	logger.SuccessKey("log.outline_revise_summary", len(state.Chapters))
 	return nil

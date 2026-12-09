@@ -25,19 +25,44 @@ type LogEntry struct {
 	Time    string   `json:"time"`
 }
 
+type TaskActivitySnapshot struct {
+	Task           string `json:"task"`
+	Phase          string `json:"phase"`
+	PhaseStartedAt string `json:"phase_started_at"`
+	RetrySeconds   int    `json:"retry_seconds,omitempty"`
+}
+
 type LogBroadcaster struct {
 	mu      sync.RWMutex
 	clients map[chan SSEMessage]bool
 	closed  bool
 
-	taskMu sync.Mutex
-	tasks  []string // nested task names for GetStatus / UI hydrate after refresh
+	taskMu              sync.Mutex
+	tasks               []string // nested task names for GetStatus / UI hydrate after refresh
+	activity            *TaskActivitySnapshot
+	diagnosticTaskID    string
+	diagnosticProjectID string
 }
 
 func NewLogBroadcaster() *LogBroadcaster {
 	return &LogBroadcaster{
 		clients: make(map[chan SSEMessage]bool),
 	}
+}
+
+// SetDiagnosticContext binds file diagnostics to the reserved AI task.
+func (lb *LogBroadcaster) SetDiagnosticContext(taskID, projectID string) {
+	lb.taskMu.Lock()
+	lb.diagnosticTaskID, lb.diagnosticProjectID = taskID, projectID
+	lb.taskMu.Unlock()
+}
+
+func (lb *LogBroadcaster) diagnosticEvent(level, event string, attrs ...any) {
+	lb.taskMu.Lock()
+	taskID, projectID := lb.diagnosticTaskID, lb.diagnosticProjectID
+	lb.taskMu.Unlock()
+	attrs = append(attrs, "task_id", taskID, "project_id", projectID)
+	devlog.Event(level, event, attrs...)
 }
 
 func (lb *LogBroadcaster) Subscribe() chan SSEMessage {
@@ -87,12 +112,16 @@ func (lb *LogBroadcaster) logBilingual(level, msg, msgEN string) {
 }
 
 func (lb *LogBroadcaster) logKey(level, key string, args ...any) {
-	if level == "error" {
+	var attrs []any
+	if level == "error" || level == "warn" {
 		for _, arg := range args {
 			if err, ok := arg.(error); ok {
 				lb.StorageError(err)
+				attrs = append(attrs, devlog.ErrorAttrs(err)...)
 			}
 		}
+		// Error strings can include whole model responses, not just diagnostics.
+		lb.diagnosticEvent(level, key, attrs...)
 	}
 	lb.logEntry(LogEntry{
 		Level:   level,
@@ -111,6 +140,11 @@ func (lb *LogBroadcaster) StorageError(err error) {
 	if !ok {
 		return
 	}
+	attrs := append(devlog.ErrorAttrs(saveErr),
+		"file", filepath.Base(saveErr.Path), "stage", saveErr.Stage,
+		"original_preserved", saveErr.OriginalPreserved,
+		"backup_file", filepath.Base(saveErr.BackupPath), "restore_failed", saveErr.RestoreErr != nil)
+	lb.diagnosticEvent("error", "storage_error", attrs...)
 	lb.Emit("storage_error", map[string]interface{}{
 		"file":               filepath.Base(saveErr.Path),
 		"path":               saveErr.Path,
@@ -128,13 +162,9 @@ func (lb *LogBroadcaster) logEntry(entry LogEntry) {
 	} else if entry.MsgKey != "" {
 		fmt.Printf(" [%s] %s\n", entry.Level, entry.MsgKey)
 	}
-	// ponytail: file log only warn/error (+ keyed agent failures); skip info/step spam.
-	if entry.Level == "warn" || entry.Level == "error" {
-		msg := entry.Msg
-		if msg == "" {
-			msg = entry.MsgKey
-		}
-		devlog.Log("%s %s", entry.Level, msg)
+	if (entry.Level == "warn" || entry.Level == "error") && entry.MsgKey == "" {
+		// Free-form messages may include model output. Keep only occurrence metadata.
+		lb.diagnosticEvent(entry.Level, "unkeyed_message")
 	}
 }
 
@@ -181,9 +211,16 @@ func (lb *LogBroadcaster) ProgressUpdate(data interface{}) {
 func (lb *LogBroadcaster) TaskStart(task string) {
 	lb.taskMu.Lock()
 	lb.tasks = append(lb.tasks, task)
+	phase := "preparing"
+	if task == "knowledge_sync" {
+		phase = "knowledge_sync"
+	}
+	activity := &TaskActivitySnapshot{Task: task, Phase: phase, PhaseStartedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+	lb.activity = activity
 	lb.taskMu.Unlock()
-	devlog.Log("task_start %s", task)
+	lb.diagnosticEvent("info", "task_start", "task", task)
 	lb.Emit("task_start", map[string]string{"task": task})
+	lb.Emit("task_activity", activity)
 }
 
 func (lb *LogBroadcaster) TaskEnd(task string, success bool) {
@@ -194,9 +231,40 @@ func (lb *LogBroadcaster) TaskEnd(task string, success bool) {
 			break
 		}
 	}
+	var activity *TaskActivitySnapshot
+	if len(lb.tasks) > 0 {
+		activity = &TaskActivitySnapshot{Task: lb.tasks[len(lb.tasks)-1], Phase: "preparing", PhaseStartedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+	}
+	lb.activity = activity
 	lb.taskMu.Unlock()
-	devlog.Log("task_end %s success=%v", task, success)
+	lb.diagnosticEvent("info", "task_end", "task", task, "success", success)
 	lb.Emit("task_end", map[string]interface{}{"task": task, "success": success})
+	lb.Emit("task_activity", activity)
+}
+
+func (lb *LogBroadcaster) SetTaskPhase(phase string, retrySeconds int) {
+	lb.taskMu.Lock()
+	if len(lb.tasks) == 0 {
+		lb.taskMu.Unlock()
+		return
+	}
+	activity := &TaskActivitySnapshot{Task: lb.tasks[len(lb.tasks)-1], Phase: phase, PhaseStartedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+	if retrySeconds > 0 {
+		activity.RetrySeconds = retrySeconds
+	}
+	lb.activity = activity
+	lb.taskMu.Unlock()
+	lb.Emit("task_activity", activity)
+}
+
+func (lb *LogBroadcaster) CurrentTaskActivity() *TaskActivitySnapshot {
+	lb.taskMu.Lock()
+	defer lb.taskMu.Unlock()
+	if lb.activity == nil {
+		return nil
+	}
+	copy := *lb.activity
+	return &copy
 }
 
 // CurrentTask returns the innermost running task name, or "".
@@ -223,6 +291,10 @@ func (lb *LogBroadcaster) ForeshadowOutlineConflicts(report any) {
 
 func (lb *LogBroadcaster) OutlineCharacterSuggestions(suggestions any) {
 	lb.Emit("outline_character_suggestions", suggestions)
+}
+
+func (lb *LogBroadcaster) StoryEntitySuggestions(report any) {
+	lb.Emit("story_entity_suggestions", report)
 }
 
 func (lb *LogBroadcaster) WritingConflict(conflict any) {

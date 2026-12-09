@@ -5,8 +5,9 @@
   import { navigate } from '../lib/router.js';
   import { t } from '../lib/i18n/index.js';
   import { countProseUnits } from '../lib/proseUnits.js';
-  import TaskTokenBadge from '../components/TaskTokenBadge.svelte';
   import KnowledgePanel from '../components/KnowledgePanel.svelte';
+  import StoryDataSummary from '../components/StoryDataSummary.svelte';
+  import { streamingPreviewText } from '../lib/streamPreview.js';
   import { settings } from '../lib/stores.js';
   let showKnowledge = false;
   let knowledgeName = '', knowledgeDescription = '', knowledgeTags = '';
@@ -55,6 +56,9 @@
       const block = (full.blocks || []).find(b => b.id === ref.block_id);
       if (!block || (ref.quote && block.text !== ref.quote)) { addToast($t('facts.stale'), 'warning'); return; }
       selectedChapter.set(idx);
+      pendingChapterLoad = null;
+      chapterLoadError = '';
+      selectedBlockId = null;
       loadedNum = ref.chapter;
       applyChapter(ref.chapter, full);
       highlightedBlock = ref.block_id;
@@ -101,25 +105,39 @@
   $: pct = total > 0 ? Math.round(accepted / total * 100) : 0;
   $: currentIdx = p?.current_chapter_index ?? 0;
 
-  // 默认选中当前章节
-  $: if (inWriting && ($selectedChapter < 0 || $selectedChapter >= chapters.length)) {
-    selectedChapter.set(Math.min(currentIdx, chapters.length - 1));
+  let previousStreamIdx = -1;
+  function followChapterStream(index, chapterCount, selectedIndex) {
+    if (index >= chapterCount) return selectedIndex;
+    const follow = previousStreamIdx >= 0 && index === previousStreamIdx + 1 && selectedIndex === previousStreamIdx;
+    previousStreamIdx = index;
+    return follow ? index : selectedIndex;
   }
 
-  // 自动确认模式下，自动跟随正在生成的章节
-  $: if ($autoConfirm && $streamingChapterIdx >= 0 && $streamingChapterIdx < chapters.length && $streamingChapterIdx !== $selectedChapter) {
-    selectedChapter.set($streamingChapterIdx);
+  $: {
+    const next = followChapterStream($streamingChapterIdx, chapters.length, $selectedChapter);
+    if (next !== $selectedChapter) {
+      resetChapterControls();
+      $selectedChapter = next;
+    } else if (inWriting && chapters.length && ($selectedChapter < 0 || $selectedChapter >= chapters.length)) {
+      $selectedChapter = $streamingChapterIdx >= 0 && $streamingChapterIdx < chapters.length
+        ? $streamingChapterIdx : Math.min(currentIdx, chapters.length - 1);
+    }
   }
 
   $: ch = $selectedChapter >= 0 && $selectedChapter < chapters.length ? chapters[$selectedChapter] : null;
+  $: restartIdx = chapters[currentIdx]?.status === 'review' ? currentIdx
+    : currentIdx === chapters.length || chapters[currentIdx]?.status === 'pending' ? currentIdx - 1 : -1;
+  $: restartable = ch && !ch.inherited && $selectedChapter === restartIdx && ['review', 'accepted'].includes(ch.status);
   $: isCurrent = ch && currentIdx === $selectedChapter;
-  $: isStreamingThis = $streamingChapterIdx === $selectedChapter && $streamingContent;
+  $: isStreamingThis = $taskRunning && $streamingChapterIdx >= 0 && $streamingChapterIdx === $selectedChapter;
 
   // /api/progress 不携带正文，选中章节的正文按需拉取，content_rev 变化时刷新
   let chapterContent = '';
   let chapterBlocks = [];
   let loadedNum = -1;
   let loadedRev = null;
+  let pendingChapterLoad = null;
+  let chapterLoadError = '';
   $: if (ch) maybeLoadContent(ch);
   function applyChapter(num, full) {
     if (loadedNum !== num) return;
@@ -129,15 +147,31 @@
   }
   async function maybeLoadContent(c) {
     const rev = c.content_rev || '';
-    if (c.num === loadedNum && rev === loadedRev) return;
-    if (c.num !== loadedNum) selectedBlockId = null;
+    if ((c.num === loadedNum && rev === loadedRev) ||
+        (pendingChapterLoad?.num === c.num && pendingChapterLoad.rev === rev)) return;
+    if (c.num !== loadedNum || !rev) {
+      chapterContent = '';
+      chapterBlocks = [];
+      selectedBlockId = null;
+      highlightedBlock = null;
+    }
     loadedNum = c.num;
-    loadedRev = rev;
-    if (!rev) { chapterContent = ''; chapterBlocks = []; return; }
+    loadedRev = null;
+    chapterLoadError = '';
+    const request = { num: c.num, rev };
+    pendingChapterLoad = rev ? request : null;
+    if (!rev) {
+      loadedRev = '';
+      return;
+    }
     try {
       const full = await api('GET', '/api/chapters/' + c.num);
-      applyChapter(c.num, full);
-    } catch (e) {}
+      if (pendingChapterLoad === request) applyChapter(c.num, full);
+    } catch (e) {
+      if (pendingChapterLoad === request) chapterLoadError = e.message;
+    } finally {
+      if (pendingChapterLoad === request) pendingChapterLoad = null;
+    }
   }
   $: hasContent = !!(ch?.content_rev);
 
@@ -180,22 +214,25 @@
     if (confirmed !== true && blockFacts(editingBlockId).length) {
       confirmAction($t('facts.confirm') + '\n' + blockFacts(editingBlockId).map(f => f.content).join('\n'), () => saveBlockEdit(true)); return;
     }
+    const num = ch.num;
     try {
-      const full = await api('PUT', `/api/chapters/${ch.num}/blocks/${editingBlockId}`, { text: editingText }, factHeaders(confirmed === true));
-      applyChapter(ch.num, full);
-      cancelBlockOps();
+      const full = await api('PUT', `/api/chapters/${num}/blocks/${editingBlockId}`, { text: editingText }, factHeaders(confirmed === true));
+      applyChapter(num, full);
+      if (ch?.num === num) cancelBlockOps();
       addToast($t('writing.block.saved'), 'success');
     } catch (e) { addToast(e.message, 'error'); }
   }
 
   function deleteBlock(b) {
     if (!ch) return;
+    const num = ch.num;
+    const headers = factHeaders(true);
     confirmModal.set({
       message: $t('writing.block.deleteConfirm') + (blockFacts(b.id).length ? '\n' + $t('facts.confirm') + '\n' + blockFacts(b.id).map(f => f.content).join('\n') : ''),
       onConfirm: async () => {
         try {
-          const full = await api('DELETE', `/api/chapters/${ch.num}/blocks/${b.id}`, null, factHeaders(true));
-          applyChapter(ch.num, full);
+          const full = await api('DELETE', `/api/chapters/${num}/blocks/${b.id}`, null, headers);
+          applyChapter(num, full);
           addToast($t('writing.block.deleted'), 'success');
         } catch (e) { addToast(e.message, 'error'); }
       },
@@ -204,10 +241,11 @@
 
   async function saveBlockInsert() {
     if (insertAfterId == null || !insertText.trim() || !ch) return;
+    const num = ch.num;
     try {
-      const full = await api('POST', `/api/chapters/${ch.num}/blocks`, { after_id: insertAfterId, text: insertText }, factHeaders(false));
-      applyChapter(ch.num, full);
-      cancelBlockOps();
+      const full = await api('POST', `/api/chapters/${num}/blocks`, { after_id: insertAfterId, text: insertText }, factHeaders(false));
+      applyChapter(num, full);
+      if (ch?.num === num) cancelBlockOps();
       addToast($t('writing.block.inserted'), 'success');
     } catch (e) { addToast(e.message, 'error'); }
   }
@@ -224,10 +262,9 @@
     } catch (e) { addToast(e.message, 'error'); }
   }
 
-  // 流式期间 $streamingContent 只含尾部窗口（性能保护），全文在生成结束后按需拉取
-  $: displayContent = isStreamingThis ? $streamingContent : chapterContent;
+  // Stream preview is a fixed tail window; full chapter remains in the normal reader after completion.
+  $: displayContent = isStreamingThis ? streamingPreviewText($streamingContent) : chapterContent;
   $: chapterWordCount = ch?.word_count || (chapterContent ? countProseUnits(chapterContent) : 0);
-  $: showTaskTokens = $taskRunning && isCurrent;
   $: totalWords = chapters.reduce((sum, c) => sum + (c.word_count || 0), 0);
 
   $: foreshadows = p?.foreshadows || [];
@@ -346,24 +383,16 @@
     hideQuotePopover();
   }
 
-  // 流式输出时自动滚动到底部：合并到 rAF，每帧最多一次，避免高频强制重排
-  let scrollPending = false;
-  function scheduleScroll() {
-    if (scrollPending) return;
-    scrollPending = true;
-    requestAnimationFrame(() => {
-      scrollPending = false;
-      if (contentEl) contentEl.scrollTop = contentEl.scrollHeight;
-    });
-  }
-  $: if (isStreamingThis && contentEl) scheduleScroll();
-
   function selectChapter(i) {
     if (savingKnowledge) return;
-    selectedSettings = [];
-    showKnowledge = false;
+    resetChapterControls();
     selectedChapter.set(i);
     maybeLoadContent(chapters[i]);
+  }
+
+  function resetChapterControls() {
+    selectedSettings = [];
+    showKnowledge = false;
     showRevise = false;
     reviseFeedback = '';
     hideQuotePopover();
@@ -377,16 +406,32 @@
     } catch (e) { addToast(e.message, 'error'); }
   }
 
+  function restartChapter() {
+    const num = ch.num;
+    const rev = loadedRev;
+    confirmAction($t('writing.restart.confirm', { num }), async () => {
+      try {
+        progress.set(await api('DELETE', '/api/chapter?num=' + num, null, {'X-Content-Rev': rev, 'X-Confirm-Fact-Impact': 'true'}));
+        if (ch?.num === num) {
+          chapterContent = ''; chapterBlocks = []; loadedRev = null;
+          facts = []; activeFact = null; returnRef = null;
+          cancelBlockOps(); showRevise = false;
+        }
+        addToast($t('writing.restart.done', { num }), 'success');
+      } catch (e) { addToast(e.message, 'error'); }
+    });
+  }
+
   async function doConfirm() {
+    const confirmedIdx = $selectedChapter;
+    const num = ch?.num;
     try {
-      await api('POST', '/api/chapter/confirm');
-      progress.set(await api('GET', '/api/progress'));
-      addToast($t('writing.toasts.confirmed', { num: ch?.num }), 'success');
-      // 跳到下一章
-      const next = await api('GET', '/api/progress');
-      if (next.current_chapter_index < (next.chapters || []).length) {
-        selectedChapter.set(next.current_chapter_index);
+      const next = await api('POST', '/api/chapter/confirm');
+      progress.set(next);
+      if ($selectedChapter === confirmedIdx && next.current_chapter_index < next.chapters.length) {
+        selectChapter(next.current_chapter_index);
       }
+      addToast($t('writing.toasts.confirmed', { num }), 'success');
     } catch (e) { addToast(e.message, 'error'); }
   }
 
@@ -504,13 +549,13 @@
     <!-- 进度 -->
     <div class="card bg-base-200">
       <div class="card-body p-4 gap-2">
-        <div class="flex items-center gap-3">
-          <h2 class="card-title text-base flex-1">{$t('writing.progress.title')}</h2>
+        <div class="flex flex-wrap items-center gap-2 md:gap-3">
+          <h2 class="card-title text-base flex-1 min-w-[8rem]">{$t('writing.progress.title')}</h2>
           <label class="flex items-center gap-1.5 cursor-pointer" title={$t('writing.progress.autoConfirmTip')}>
             <input type="checkbox" class="toggle toggle-xs toggle-success" checked={$autoConfirm} on:change={toggleAutoConfirm} />
             <span class="text-xs text-base-content/60">{$t('writing.progress.autoConfirm')}</span>
           </label>
-          <span class="text-xs text-base-content/65">{$t('writing.progress.totalWords', { n: totalWords.toLocaleString() })}</span>
+          <span class="text-xs text-base-content/65 whitespace-nowrap">{$t('writing.progress.totalWords', { n: totalWords.toLocaleString() })}</span>
           {#if accepted >= 2}
             <button class="btn btn-outline btn-xs" on:click={smoothTransitions} disabled={$taskRunning} title={$t('writing.btn.smoothTransitions.tip')}>{$t('writing.btn.smoothTransitions')}</button>
           {/if}
@@ -525,6 +570,7 @@
         <div class="text-sm text-base-content/65">{$t('writing.progress.acceptedSummary', { pct, accepted, total })}</div>
       </div>
     </div>
+    <StoryDataSummary compact />
 
     {#if writingConflict}
       <div class="card bg-error/10 border border-error/30 ">
@@ -606,13 +652,13 @@
     {/if}
 
     <!-- 章节区 -->
-    <div class="writing-grid grid grid-cols-[345px_minmax(0,1fr)] gap-3" style="min-height:400px">
+    <div class="writing-grid grid grid-cols-1 @[720px]:grid-cols-[345px_minmax(0,1fr)] gap-3" style="min-height:400px">
       <!-- 章节列表 -->
-      <div class="card bg-base-200  overflow-y-auto max-h-[calc(100vh-280px)]">
+      <div class="card bg-base-200 overflow-y-auto max-h-64 @[720px]:max-h-[calc(100vh-280px)]">
         <ul class="menu menu-sm p-0 w-full">
           {#each chapters as c, i}
             <li>
-              <button class="flex gap-2 items-center {$selectedChapter === i ? 'active' : ''}" on:click={() => selectChapter(i)}>
+              <button class="flex gap-2 items-center {$selectedChapter === i ? 'active' : ''}" aria-current={$selectedChapter === i ? 'true' : undefined} on:click={() => selectChapter(i)}>
                 <span class="w-2 h-2 rounded-full shrink-0 {statusMeta[c.status]?.dot || ''}"></span>
                 <span class="text-base-content/65 w-6 shrink-0 text-right">{c.num}</span>
                 <span class="flex-1 text-left truncate text-sm">{c.title}</span>
@@ -633,9 +679,7 @@
               <div class="flex items-center gap-2 flex-wrap">
                 <h2 class="card-title text-base flex-1 min-w-0">{$t('writing.chapter.title', { num: ch.num, title: ch.title })}</h2>
                 <span class="badge badge-sm {statusMeta[ch.status]?.cls || 'badge-ghost'}">{statusMeta[ch.status]?.label || ch.status}</span>
-                {#if showTaskTokens}
-                  <TaskTokenBadge className="text-xs text-base-content/65 font-mono" />
-                {:else if chapterWordCount > 0}
+                {#if chapterWordCount > 0}
                   <span class="text-xs text-base-content/65">{$t('writing.chapter.words', { n: chapterWordCount.toLocaleString() })}</span>
                 {/if}
               </div>
@@ -657,7 +701,7 @@
                 </details>
               {/if}
 
-              {#if displayContent}
+              {#if isStreamingThis || displayContent}
                 {#if isStreamingThis}
                   <div class="text-xs text-warning/80 flex items-center gap-1.5">
                     <span class="loading loading-dots loading-xs"></span>
@@ -665,7 +709,7 @@
                   </div>
                 {/if}
                 <!-- svelte-ignore a11y-no-static-element-interactions -->
-                <div bind:this={contentEl} class="bg-base-300 rounded-lg p-4 text-[15px] chapter-content reading-area max-h-[calc(100vh-420px)] min-h-[200px] overflow-y-auto"
+                <div bind:this={contentEl} class="bg-base-300 rounded-lg p-4 text-[15px] chapter-content reading-area w-full break-words min-h-[200px] {isStreamingThis ? '' : 'max-h-[calc(100vh-420px)] overflow-y-auto'}"
                      on:mouseup={checkContentSelection}
                      on:scroll={hideQuotePopover}>
                   {#if isStreamingThis}
@@ -720,6 +764,10 @@
                     {$t('writing.revise.quoteBtn')}
                   </button>
                 {/if}
+              {:else if chapterLoadError}
+                <p class="alert alert-error text-sm" role="alert">{chapterLoadError}</p>
+              {:else if pendingChapterLoad}
+                <p class="text-sm text-base-content/65" role="status">{$t('common.loading')}</p>
               {:else if ch.status === 'pending'}
                 <div class="bg-base-300 rounded-lg p-6 text-center text-sm text-base-content/65">
                   {#if isCurrent}
@@ -736,7 +784,10 @@
                   <button class="btn btn-primary btn-sm" on:click={doGenerate} disabled={$taskRunning}>{$t('writing.btn.generate')}</button>
                 {/if}
                 {#if ch.status === 'review' && isCurrent}
-                  <button class="btn btn-success btn-sm" on:click={doConfirm} disabled={$taskRunning}>{$t('writing.btn.confirm')}</button>
+                  <button class="btn btn-success btn-sm" on:click={doConfirm} disabled={$taskRunning || !chapterContent.trim()}>{$t('writing.btn.confirm')}</button>
+                {/if}
+                {#if restartable}
+                  <button class="btn btn-error btn-outline btn-sm" on:click={restartChapter} disabled={$taskRunning || loadedNum !== ch.num}>{$t('writing.restart.button')}</button>
                 {/if}
                 {#if hasContent && ch.status !== 'writing'}
                   <button class="btn btn-outline btn-sm" on:click={() => showRevise = !showRevise} disabled={$taskRunning}>{$t('writing.btn.revise')}</button>

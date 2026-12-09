@@ -78,7 +78,7 @@ func RunAgentLoop(goCtx context.Context, ctx *AgentContext, userMessage string, 
 			for _, m := range messages {
 				roleSeq = append(roleSeq, fmt.Sprintf("%s(%d)", m.Role, len([]rune(m.Content))))
 			}
-			ctx.Logger.Info(fmt.Sprintf("[Agent] 步骤 %d/%d: 消息 %d 条: %v", step+1, maxSteps, len(messages), roleSeq))
+			ctx.Logger.InfoKey("log.agent_step_messages", step+1, maxSteps, len(messages), roleSeq)
 		}
 
 		fullResp := ""
@@ -87,13 +87,13 @@ func RunAgentLoop(goCtx context.Context, ctx *AgentContext, userMessage string, 
 		})
 		if err != nil {
 			if ctx.Logger != nil {
-				ctx.Logger.Error(fmt.Sprintf("[Agent] 步骤 %d: API 调用失败: %v", step+1, err))
+				ctx.Logger.ErrorKey("log.agent_step_api_failed", step+1, err)
 			}
 			return "", history, agentErr(ctx, "agent.api_failed", err)
 		}
 
 		if ctx.Logger != nil {
-			ctx.Logger.Info(fmt.Sprintf("[Agent] 步骤 %d: API 响应 %d 字符 (finish_reason=%s)", step+1, len(fullResp), finishReason))
+			ctx.Logger.InfoKey("log.agent_step_response", step+1, len(fullResp), finishReason)
 		}
 
 		toolCall := parseToolCall(fullResp)
@@ -131,14 +131,14 @@ func RunAgentLoop(goCtx context.Context, ctx *AgentContext, userMessage string, 
 				if len([]rune(preview)) > 200 {
 					preview = string([]rune(preview)[:200]) + "..."
 				}
-				ctx.Logger.Info(fmt.Sprintf("[Agent] 步骤 %d: 未检测到工具调用，作为最终回复返回。内容预览: %s", step+1, preview))
+				ctx.Logger.InfoKey("log.agent_step_final", step+1, preview)
 			}
 			history = append(history, AgentStep{Role: "assistant", Content: fullResp})
 			return fullResp, history, nil
 		}
 
 		if ctx.Logger != nil {
-			ctx.Logger.Info(fmt.Sprintf("[Agent] 步骤 %d: 检测到工具调用 → %s", step+1, toolCall.Name))
+			ctx.Logger.InfoKey("log.agent_step_tool", step+1, toolCall.Name)
 		}
 
 		// 保存到历史时，剥离 <tool_call> 标签，只保留工具调用结构。
@@ -157,7 +157,7 @@ func RunAgentLoop(goCtx context.Context, ctx *AgentContext, userMessage string, 
 			if len([]rune(resultPreview)) > 100 {
 				resultPreview = string([]rune(resultPreview)[:100]) + "..."
 			}
-			ctx.Logger.Info(fmt.Sprintf("[Agent] 步骤 %d: 工具 %s 执行完成，结果: %s", step+1, toolCall.Name, resultPreview))
+			ctx.Logger.InfoKey("log.agent_step_tool_done", step+1, toolCall.Name, resultPreview)
 		}
 
 		history = append(history, AgentStep{
@@ -394,6 +394,7 @@ func stripAgentReasoning(content string) string {
 func callAgentAPI(ctx context.Context, apiCfg *config.APIConfig, messages []llm.Message, onChunk func(string)) (finishReason string, err error) {
 	// Agent 调用需要足够的输出 token 来生成工具调用 JSON。
 	// 如果用户未设置或设置过低，使用 8192 作为下限。
+	ctx = llm.WithRequestAction(ctx, llm.AssistantChat)
 	agentCfg := *apiCfg
 	agentCfg.MaxTokens = agentEffectiveMaxTokens(apiCfg)
 
@@ -506,49 +507,6 @@ func buildAgentSystemPromptZH(ctx *AgentContext, toolDesc string) string {
 	sb.WriteString("大纲按批次规划。generate_outline 必须传 chapter_count（1–36）与 outline_synopsis；默认追加，只有末尾全部未写批次可用 replace_last 重新规划。先 read_outline 获取批次 ID；全书梗概不是配置项。\n")
 	sb.WriteString("你是一个小说创作助手，全权负责管理小说项目的一切操作，包括：生成/修订/确认大纲、生成/修订/确认章节、管理角色/世界观/组织/关系/伏笔、技能管理、项目配置等。\n\n")
 
-	sb.WriteString("## 项目信息\n")
-	if ctx.State.Title != "" {
-		sb.WriteString(fmt.Sprintf("小说标题: 《%s》\n", ctx.State.Title))
-	}
-	sb.WriteString(fmt.Sprintf("当前阶段: %s\n", ctx.State.Phase))
-	sb.WriteString(fmt.Sprintf("当前大纲章节数: %d\n", len(ctx.State.Chapters)))
-	sb.WriteString(fmt.Sprintf("每章目标字数: %d\n", ctx.Config.Story.TargetWordsPerChapter))
-	totalWords := len(ctx.State.Chapters) * ctx.Config.Story.TargetWordsPerChapter
-	sb.WriteString(fmt.Sprintf("现有章纲预计总字数: 约 %d 字\n", totalWords))
-
-	if ctx.Settings != nil {
-		sb.WriteString(fmt.Sprintf("角色数: %d\n", len(ctx.Settings.Characters)))
-		sb.WriteString(fmt.Sprintf("世界观条目: %d\n", len(ctx.Settings.Worldview)))
-		sb.WriteString(fmt.Sprintf("组织数: %d\n", len(ctx.Settings.Organizations)))
-	}
-
-	if ctx.ContextPage != "" {
-		pageNames := map[string]string{
-			"config":    "配置",
-			"outline":   "大纲",
-			"writing":   "写作",
-			"relations": "图谱",
-			"skills":    "技能",
-		}
-		if name, ok := pageNames[ctx.ContextPage]; ok {
-			sb.WriteString(fmt.Sprintf("\n用户当前正在查看「%s」页面。\n", name))
-		}
-	}
-
-	if frontierInfo := story.FormatWritingFrontierInfo(ctx.State, i18n.LangZH); frontierInfo != "" {
-		sb.WriteString("\n")
-		sb.WriteString(frontierInfo)
-	}
-
-	sb.WriteString("\n")
-
-	enabledSkills := story.ResolveSkills(ctx.Skills, ctx.Config.SkillConfig, story.SkillScopeAssistantChat, ctx.Config.Language)
-	if len(enabledSkills) > 0 {
-		sb.WriteString("## 已启用技能\n")
-		sb.WriteString(story.FormatSkillsContent(enabledSkills))
-		sb.WriteString("\n")
-	}
-
 	sb.WriteString("## 可用工具\n")
 	sb.WriteString(toolDesc)
 	sb.WriteString("\n\n")
@@ -598,6 +556,49 @@ func buildAgentSystemPromptZH(ctx *AgentContext, toolDesc string) string {
 	sb.WriteString("- 对话中的 [工具结果] 是你之前调用工具的返回值，代表你已经完成的操作。如果你已通过工具修复了某个问题，后续不需要再次检查同一问题。需要验证修复结果时，直接基于工具返回值判断，不要重新读取数据来「确认」。\n")
 	sb.WriteString("- 所有操作完成后，简要告知用户结果，并在末尾建议接下来可以进行的 1-2 个操作（如：检查角色设定、生成大纲、确认章节等），帮助用户推进项目。\n")
 
+	enabledSkills := story.ResolveSkills(ctx.Skills, ctx.Config.SkillConfig, story.SkillScopeAssistantChat, ctx.Config.Language)
+	if len(enabledSkills) > 0 {
+		sb.WriteString("## 已启用技能\n")
+		sb.WriteString(story.FormatSkillsContent(enabledSkills))
+		sb.WriteString("\n")
+	}
+
+	sb.WriteString("## 项目信息\n")
+	if ctx.State.Title != "" {
+		sb.WriteString(fmt.Sprintf("小说标题: 《%s》\n", ctx.State.Title))
+	}
+	sb.WriteString(fmt.Sprintf("当前阶段: %s\n", ctx.State.Phase))
+	sb.WriteString(fmt.Sprintf("当前大纲章节数: %d\n", len(ctx.State.Chapters)))
+	sb.WriteString(fmt.Sprintf("每章目标字数: %d\n", ctx.Config.Story.TargetWordsPerChapter))
+	totalWords := len(ctx.State.Chapters) * ctx.Config.Story.TargetWordsPerChapter
+	sb.WriteString(fmt.Sprintf("现有章纲预计总字数: 约 %d 字\n", totalWords))
+
+	if ctx.Settings != nil {
+		sb.WriteString(fmt.Sprintf("角色数: %d\n", len(ctx.Settings.Characters)))
+		sb.WriteString(fmt.Sprintf("世界观条目: %d\n", len(ctx.Settings.Worldview)))
+		sb.WriteString(fmt.Sprintf("组织数: %d\n", len(ctx.Settings.Organizations)))
+	}
+
+	if ctx.ContextPage != "" {
+		pageNames := map[string]string{
+			"config":    "配置",
+			"outline":   "大纲",
+			"writing":   "写作",
+			"relations": "图谱",
+			"skills":    "技能",
+		}
+		if name, ok := pageNames[ctx.ContextPage]; ok {
+			sb.WriteString(fmt.Sprintf("\n用户当前正在查看「%s」页面。\n", name))
+		}
+	}
+
+	if frontierInfo := story.FormatWritingFrontierInfo(ctx.State, i18n.LangZH); frontierInfo != "" {
+		sb.WriteString("\n")
+		sb.WriteString(frontierInfo)
+	}
+
+	sb.WriteString("\n")
+
 	return sb.String()
 }
 
@@ -606,49 +607,6 @@ func buildAgentSystemPromptEN(ctx *AgentContext, toolDesc string) string {
 	sb.WriteString("ending_intent is serial/final/sequel; ending_style is closed/open/custom, with ending_requirements required for custom. Ask the author before continuing past a planned ending and setting confirm_continue=true. Before editing prose, use read_chapter for facts and content_rev; disclose affected facts and linked chapters and obtain author consent before setting confirm_fact_impact=true. Accepted chapters automatically sync settings; failed sync can be retried from Writing.\n")
 	sb.WriteString("Plan outlines in batches. generate_outline requires chapter_count (1–36) and outline_synopsis. Default to append; replace_last can only replan the last entirely unwritten batch. Read batch IDs with read_outline. Do not store a whole-book synopsis in config.\n")
 	sb.WriteString("You are a novel-writing assistant in full charge of every operation on the project: generating/revising/confirming outlines, generating/revising/confirming chapters, managing characters/worldview/organisations/relations/foreshadows, skill management, project configuration, and so on. Reply to the user in English.\n\n")
-
-	sb.WriteString("## Project info\n")
-	if ctx.State.Title != "" {
-		sb.WriteString(fmt.Sprintf("Novel title: \"%s\"\n", ctx.State.Title))
-	}
-	sb.WriteString(fmt.Sprintf("Current phase: %s\n", ctx.State.Phase))
-	sb.WriteString(fmt.Sprintf("Current outline chapter count: %d\n", len(ctx.State.Chapters)))
-	sb.WriteString(fmt.Sprintf("Target words per chapter: %d\n", ctx.Config.Story.TargetWordsPerChapter))
-	totalWords := len(ctx.State.Chapters) * ctx.Config.Story.TargetWordsPerChapter
-	sb.WriteString(fmt.Sprintf("Estimated length of existing outlined chapters: ~%d words\n", totalWords))
-
-	if ctx.Settings != nil {
-		sb.WriteString(fmt.Sprintf("Characters: %d\n", len(ctx.Settings.Characters)))
-		sb.WriteString(fmt.Sprintf("Worldview entries: %d\n", len(ctx.Settings.Worldview)))
-		sb.WriteString(fmt.Sprintf("Organisations: %d\n", len(ctx.Settings.Organizations)))
-	}
-
-	if ctx.ContextPage != "" {
-		pageNames := map[string]string{
-			"config":    "Config",
-			"outline":   "Outline",
-			"writing":   "Writing",
-			"relations": "Relations",
-			"skills":    "Skills",
-		}
-		if name, ok := pageNames[ctx.ContextPage]; ok {
-			sb.WriteString(fmt.Sprintf("\nThe user is currently viewing the \"%s\" page.\n", name))
-		}
-	}
-
-	if frontierInfo := story.FormatWritingFrontierInfo(ctx.State, i18n.LangEN); frontierInfo != "" {
-		sb.WriteString("\n")
-		sb.WriteString(frontierInfo)
-	}
-
-	sb.WriteString("\n")
-
-	enabledSkills := story.ResolveSkills(ctx.Skills, ctx.Config.SkillConfig, story.SkillScopeAssistantChat, ctx.Config.Language)
-	if len(enabledSkills) > 0 {
-		sb.WriteString("## Enabled skills\n")
-		sb.WriteString(story.FormatSkillsContent(enabledSkills))
-		sb.WriteString("\n")
-	}
 
 	sb.WriteString("## Available tools\n")
 	sb.WriteString(toolDesc)
@@ -698,6 +656,49 @@ func buildAgentSystemPromptEN(ctx *AgentContext, toolDesc string) string {
 	sb.WriteString("- Before a write operation, prefer reading first (read_outline, read_chapter, etc.) to confirm the target exists and is in the expected state.\n")
 	sb.WriteString("- [Tool result] messages in the conversation are the return values of your own prior tool calls — they represent operations you have already completed. If you have already fixed an issue via a tool call, do NOT re-check the same issue afterward. To verify a fix, rely on the tool's return value directly; do not re-read data to \"confirm\" what you already changed.\n")
 	sb.WriteString("- After any operation, briefly report the result and suggest 1-2 next actions (e.g. check character settings, generate the outline, confirm the chapter) to help the user advance the project.\n")
+
+	enabledSkills := story.ResolveSkills(ctx.Skills, ctx.Config.SkillConfig, story.SkillScopeAssistantChat, ctx.Config.Language)
+	if len(enabledSkills) > 0 {
+		sb.WriteString("## Enabled skills\n")
+		sb.WriteString(story.FormatSkillsContent(enabledSkills))
+		sb.WriteString("\n")
+	}
+
+	sb.WriteString("## Project info\n")
+	if ctx.State.Title != "" {
+		sb.WriteString(fmt.Sprintf("Novel title: \"%s\"\n", ctx.State.Title))
+	}
+	sb.WriteString(fmt.Sprintf("Current phase: %s\n", ctx.State.Phase))
+	sb.WriteString(fmt.Sprintf("Current outline chapter count: %d\n", len(ctx.State.Chapters)))
+	sb.WriteString(fmt.Sprintf("Target words per chapter: %d\n", ctx.Config.Story.TargetWordsPerChapter))
+	totalWords := len(ctx.State.Chapters) * ctx.Config.Story.TargetWordsPerChapter
+	sb.WriteString(fmt.Sprintf("Estimated length of existing outlined chapters: ~%d words\n", totalWords))
+
+	if ctx.Settings != nil {
+		sb.WriteString(fmt.Sprintf("Characters: %d\n", len(ctx.Settings.Characters)))
+		sb.WriteString(fmt.Sprintf("Worldview entries: %d\n", len(ctx.Settings.Worldview)))
+		sb.WriteString(fmt.Sprintf("Organisations: %d\n", len(ctx.Settings.Organizations)))
+	}
+
+	if ctx.ContextPage != "" {
+		pageNames := map[string]string{
+			"config":    "Config",
+			"outline":   "Outline",
+			"writing":   "Writing",
+			"relations": "Relations",
+			"skills":    "Skills",
+		}
+		if name, ok := pageNames[ctx.ContextPage]; ok {
+			sb.WriteString(fmt.Sprintf("\nThe user is currently viewing the \"%s\" page.\n", name))
+		}
+	}
+
+	if frontierInfo := story.FormatWritingFrontierInfo(ctx.State, i18n.LangEN); frontierInfo != "" {
+		sb.WriteString("\n")
+		sb.WriteString(frontierInfo)
+	}
+
+	sb.WriteString("\n")
 
 	return sb.String()
 }
@@ -1488,7 +1489,7 @@ func getBuiltinTools() []Tool {
 					ctx.StartAsync("settings_reconciliation", func(goCtx context.Context) error {
 						err := story.ReconcileSettingsAction(goCtx, ctx.APICfg, ctx.Config, ctx.State, newSettings, ctx.Settings, ctx.ProgressPath, ctx.CfgPath, ctx.Logger)
 						if err != nil {
-							ctx.Logger.Error(fmt.Sprintf("设定协调失败: %v", err))
+							ctx.Logger.ErrorKey("log.settings_reconcile_failed", err)
 						}
 						return err
 					})
@@ -1563,7 +1564,7 @@ func getBuiltinTools() []Tool {
 				ctx.StartAsync("outline_revision", func(goCtx context.Context) error {
 					err := story.ReviseOutlineAction(goCtx, ctx.APICfg, ctx.Config, ctx.State, ctx.Settings, ctx.ProgressPath, ctx.CfgPath, feedback, ctx.Logger)
 					if err != nil {
-						ctx.Logger.Error(fmt.Sprintf("大纲修订失败: %v", err))
+						ctx.Logger.ErrorKey("log.outline_revise_failed", err)
 					}
 					return err
 				})
@@ -1634,7 +1635,7 @@ func getBuiltinTools() []Tool {
 				ctx.StartAsync("chapter_generation", func(goCtx context.Context) error {
 					err := story.GenerateChapterAction(goCtx, ctx.APICfg, ctx.Config, ctx.State, ctx.ProgressPath, ctx.Settings, ctx.Skills, ctx.Logger)
 					if err != nil {
-						ctx.Logger.Error(fmt.Sprintf("章节创作失败: %v", err))
+						ctx.Logger.ErrorKey("log.chapter_write_failed", err)
 					}
 					return err
 				})
@@ -1650,6 +1651,9 @@ func getBuiltinTools() []Tool {
 					return "", agentErr(ctx, "phase_not_writing")
 				}
 				if err := story.ConfirmChapterAction(ctx.State, ctx.ProgressPath); err != nil {
+					if err == story.ErrEmptyChapter {
+						return "", agentErr(ctx, "chapter_confirm_empty")
+					}
 					return "", err
 				}
 				ch := ctx.State.Chapters[ctx.State.CurrentChapterIndex-1]
@@ -1748,7 +1752,7 @@ func getBuiltinTools() []Tool {
 						err = story.ReviseSpecificChapterAction(goCtx, ctx.APICfg, ctx.Config, ctx.State, ctx.ProgressPath, chNum, feedback, ctx.Settings, ctx.Logger)
 					}
 					if err != nil {
-						ctx.Logger.Error(fmt.Sprintf("章节修订失败: %v", err))
+						ctx.Logger.ErrorKey("log.chapter_revise_failed", err)
 					}
 					return err
 				})
@@ -1778,7 +1782,7 @@ func getBuiltinTools() []Tool {
 				if msg := requireConfirm(ctx, args, fmt.Sprintf("清除第 %d 章正文（写作前沿）", targetNum)); msg != "" {
 					return msg, nil
 				}
-				num, err := story.DeleteFrontierChapter(ctx.State, ctx.ProjectDir)
+				num, err := story.DeleteFrontierChapter(ctx.State, ctx.ProgressPath)
 				if err != nil {
 					switch err {
 					case story.ErrWritingChapterCannotDelete:
@@ -1786,11 +1790,8 @@ func getBuiltinTools() []Tool {
 					case story.ErrDeleteFrontierUnavailable:
 						return "", agentErr(ctx, "delete_frontier_unavailable")
 					default:
-						return "", agentErr(ctx, "no_chapters_to_delete")
+						return "", fmt.Errorf("%s: %w", agentMsg(ctx, "save_progress_failed", err), err)
 					}
-				}
-				if err := story.SaveProgress(ctx.ProgressPath, ctx.State); err != nil {
-					return "", agentErr(ctx, "save_progress_failed", err)
 				}
 				ctx.Logger.SuccessKey("log.chapter_deleted", num)
 				return agentMsg(ctx, "agent.chapter_deleted", num), nil
@@ -2044,10 +2045,10 @@ func getBuiltinTools() []Tool {
 				ctx.StartAsync("foreshadow_suggest", func(goCtx context.Context) error {
 					suggestions, err := story.SuggestForeshadows(goCtx, ctx.APICfg, ctx.Config, ctx.State, ctx.Logger)
 					if err != nil {
-						ctx.Logger.Error(fmt.Sprintf("伏笔建议生成失败: %v", err))
+						ctx.Logger.ErrorKey("log.foreshadow_suggest_failed", err)
 						return err
 					}
-					ctx.Logger.Success(fmt.Sprintf("伏笔建议生成完成，共 %d 条", len(suggestions)))
+					ctx.Logger.SuccessKey("log.foreshadow_suggest_done", len(suggestions))
 					ctx.Logger.ForeshadowSuggestions(suggestions)
 					return nil
 				})
@@ -2235,7 +2236,7 @@ func getBuiltinTools() []Tool {
 				}
 				// 原地清空，保证 Handlers 持有的同一指针也被重置
 				*ctx.State = story.Progress{Phase: "outline"}
-				ctx.Logger.Success("进度已重置。")
+				ctx.Logger.SuccessKey("agent.progress_reset")
 				return agentMsg(ctx, "agent.progress_reset"), nil
 			},
 		},

@@ -1,8 +1,9 @@
 import { get } from 'svelte/store';
-import { addLog, addToast, config, progress, skills, taskRunning, streamingContent, streamingChapterIdx, taskTokenUsage, currentChatSession, settings, chatSessions, lastFailedTask, currentTaskName, logEntries, postprocess, foreshadowSuggestions, foreshadowShowSuggestions, outlineCharacterSuggestions, outlineCharacterShowSuggestions, pendingConfigChanges, showConfigChangePanel, storageError } from './stores.js';
+import { addLog, addToast, config, progress, skills, taskRunning, streamingContent, streamingChapterIdx, taskTokenUsage, taskActivity, currentChatSession, settings, chatSessions, lastFailedTask, currentTaskName, logEntries, postprocess, foreshadowSuggestions, foreshadowShowSuggestions, outlineCharacterSuggestions, outlineCharacterShowSuggestions, pendingConfigChanges, showConfigChangePanel, storageError } from './stores.js';
 import { api } from './api.js';
 import { getLocale, translate, formatLogEntry, formatToolResult } from './i18n/index.js';
 import { TOKEN_POLL_INTERVAL_MS } from './tokenPoll.js';
+import { streamingPreviewTail } from './streamPreview.js';
 
 let eventSource = null;
 let reconnectTimer = null;
@@ -12,10 +13,9 @@ let statusRequest = 0;
 
 // —— 流式输出节流缓冲 + 尾部窗口 ——
 const FLUSH_INTERVAL = 150;
-const TAIL_MAX = 3000;
 
 let contentBuf = '';
-let contentFull = '';
+let contentTail = '';
 let contentIdx = -1;
 let contentTimer = null;
 
@@ -24,14 +24,14 @@ function flushContentBuf() {
   if (!contentBuf) return;
   const text = contentBuf;
   contentBuf = '';
-  contentFull += text;
+  contentTail = streamingPreviewTail(contentTail + text);
   streamingChapterIdx.set(contentIdx);
-  streamingContent.set(contentFull.length > TAIL_MAX ? contentFull.slice(-TAIL_MAX) : contentFull);
+  streamingContent.set(contentTail);
 }
 
 function resetContentStream(idx) {
   contentBuf = '';
-  contentFull = '';
+  contentTail = '';
   if (contentTimer) { clearTimeout(contentTimer); contentTimer = null; }
   contentIdx = idx;
   streamingChapterIdx.set(idx);
@@ -98,6 +98,7 @@ async function syncTaskFromStatus() {
     if (version !== taskEventVersion || request !== statusRequest) return;
     if (s?.is_task_running) {
       taskRunning.set(true);
+      taskActivity.set(s.task_activity || (s.current_task ? { task: s.current_task, phase: 'preparing', phase_started_at: new Date().toISOString() } : null));
       if (s.token_usage) taskTokenUsage.set(s.token_usage);
       if (s.current_task) {
         currentTaskName.set(translate(`task.${s.current_task}`) || s.current_task);
@@ -107,6 +108,7 @@ async function syncTaskFromStatus() {
       const wasRunning = get(taskRunning);
       taskRunning.set(false);
       currentTaskName.set(null);
+      taskActivity.set(null);
       taskTokenUsage.set(null);
       resetContentStream(-1);
       clearChatBuf();
@@ -155,6 +157,7 @@ export function connectSSE() {
     const d = JSON.parse(e.data);
     taskEventVersion++;
     taskRunning.set(true);
+    taskActivity.set({ task: d.task, phase: 'preparing', phase_started_at: new Date().toISOString() });
     resetContentStream(-1);
     clearChatBuf();
     taskTokenUsage.set(null);
@@ -217,7 +220,15 @@ export function connectSSE() {
 
   eventSource.addEventListener('token_usage', e => {
     const d = JSON.parse(e.data);
+    taskEventVersion++;
     taskTokenUsage.set(d);
+  });
+
+  eventSource.addEventListener('task_activity', e => {
+    const activity = JSON.parse(e.data);
+    taskEventVersion++;
+    taskActivity.set(activity?.phase ? activity : null);
+    if (activity?.task) currentTaskName.set(taskLabel(activity.task));
   });
 
   eventSource.addEventListener('stream_start', e => {
@@ -263,6 +274,14 @@ export function connectSSE() {
     outlineCharacterSuggestions.set(items);
     outlineCharacterShowSuggestions.set(true);
     addToast(translate('toast.outlineCharacterReady', { n: items.length }), 'info');
+  });
+
+  eventSource.addEventListener('story_entity_suggestions', e => {
+    const report = JSON.parse(e.data);
+    refreshProgress(true);
+    if (report.status === 'ready' && report.suggestions?.length) {
+      addToast(translate('toast.storyEntitiesReady', { n: report.suggestions.length }), 'info');
+    }
   });
 
   eventSource.addEventListener('config_change_proposal', e => {

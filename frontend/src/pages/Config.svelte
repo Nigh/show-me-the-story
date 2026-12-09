@@ -1,12 +1,15 @@
 <script>
   import { onMount } from 'svelte';
   import { api } from '../lib/api.js';
-  import { apiConfig, config, progress, settings, editingCharID, editingWvID, wvFilter, addToast, showConfirm, taskRunning, apiTestResult } from '../lib/stores.js';
+  import { config, progress, settings, editingCharID, editingWvID, wvFilter, addToast, showConfirm, taskRunning } from '../lib/stores.js';
   import { t } from '../lib/i18n/index.js';
-  import { resolveChatCompletionsURL } from '../lib/apiUrl.js';
   import ConfigChangePanel from '../components/ConfigChangePanel.svelte';
+  import StoryHistory from '../components/StoryHistory.svelte';
+  import Relations from './Relations.svelte';
 
   export let sendToChat = async () => {};
+  export let mode = 'story';
+  export let focusRelations = false;
 
   function stripNameMarks(name) {
     return (name.startsWith('「') && name.endsWith('」')) ? name.slice(1, -1) : name;
@@ -31,31 +34,9 @@
   let relSource = '', relTarget = '', relLabel = '';
   let editingRelID = null;
 
-  $: cfgBase = $apiConfig?.base_url || '';
-  $: cfgModel = $apiConfig?.model || '';
-  $: cfgKey = $apiConfig?.api_key || '';
-  $: cfgTimeout = $apiConfig?.http_timeout_seconds || 600;
-
-  let localApiCfg = { base_url: '', url_strict: false, model: '', api_key: '', http_timeout_seconds: 600, max_tokens: 32768, context_budget_tokens: 900000 };
   let localStoryCfg = { type: '', title: '', target_words_per_chapter: 2500, writing_style: '', writing_pov: '' };
-  let testingApi = false;
-
-  $: resolvedChatURL = resolveChatCompletionsURL(localApiCfg.base_url, !!localApiCfg.url_strict);
-
-  let apiCfgSnapshot = '';
   let storyCfgSnapshot = '';
 
-  $: if ($apiConfig) {
-    const snap = JSON.stringify($apiConfig);
-    if (snap !== apiCfgSnapshot) {
-      localApiCfg = {
-        base_url: '', url_strict: false, model: '', api_key: '', http_timeout_seconds: 600, max_tokens: 32768, context_budget_tokens: 900000,
-        ...$apiConfig,
-        url_strict: !!$apiConfig.url_strict,
-      };
-      apiCfgSnapshot = snap;
-    }
-  }
   $: if ($config?.story) {
     const snap = JSON.stringify($config.story);
     if (snap !== storyCfgSnapshot) {
@@ -107,37 +88,10 @@
   ];
 
   onMount(async () => {
-    try { apiConfig.set(await api('GET', '/api/config/api')); } catch (e) {}
     try { config.set(await api('GET', '/api/config')); } catch (e) {}
     try { settings.set(await api('GET', '/api/settings')); } catch (e) {}
+    if (mode === 'story-data' && focusRelations) requestAnimationFrame(() => document.getElementById('story-data-relations')?.scrollIntoView({ block: 'start' }));
   });
-
-  async function saveAPIConfig() {
-    try {
-      await api('PUT', '/api/config/api', localApiCfg);
-      apiConfig.set({ ...localApiCfg });
-      addToast($t('config.api.saved'), 'success');
-    } catch (e) { addToast(e.message, 'error'); }
-  }
-
-  // 影响连接测试的字段签名；配置改动后据此自动清除持久化的测试结果
-  const apiTestSig = c => JSON.stringify([c.base_url, !!c.url_strict, c.model, c.api_key, c.http_timeout_seconds, c.max_tokens]);
-  $: if ($apiTestResult && apiTestSig(localApiCfg) !== $apiTestResult.sig) apiTestResult.set(null);
-
-  async function testAPIConfig() {
-    testingApi = true;
-    const sig = apiTestSig(localApiCfg);
-    try {
-      const res = await api('POST', '/api/config/api/test', localApiCfg);
-      apiTestResult.set({ ok: true, model: res.model, sig });
-      addToast($t('config.api.testOk', { model: res.model }), 'success');
-    } catch (e) {
-      apiTestResult.set({ ok: false, error: e.message, sig });
-      addToast(e.message, 'error');
-    } finally {
-      testingApi = false;
-    }
-  }
 
   // 直接保存故事配置（不经过 AI），存在已确认章节且关键设定有变化时提示协调
   async function saveStoryConfig() {
@@ -446,114 +400,50 @@
 </script>
 
 <div class="space-y-3">
-  <ConfigChangePanel />
-  <!-- API + Story Config: side by side -->
-  <div class="grid grid-cols-1 @3xl:grid-cols-2 gap-4">
+  {#if mode === 'story'}
+    <ConfigChangePanel />
+    <header class="mb-1">
+      <h1 class="text-xl font-semibold">{$t('config.story.title')}</h1>
+      <p class="text-sm text-base-content/65 mt-1">{$t('config.story.pageHint')}</p>
+    </header>
     <div class="card bg-base-200">
-      <div class="card-body p-4 gap-2">
-        <h3 class="card-title text-base">{$t('config.api.title')}</h3>
-        <div class="grid grid-cols-2 gap-x-3 gap-y-1.5">
-          <div class="col-span-2">
-            <span class="text-xs text-base-content/65 mb-0.5 block">{$t('config.api.baseUrl')}</span>
-            <input type="text" class="input input-sm w-full" bind:value={localApiCfg.base_url} placeholder="https://api.openai.com/v1" disabled={$taskRunning || testingApi} />
-            <label class="label cursor-pointer justify-start gap-2 py-1 px-0 min-h-0">
-              <input type="checkbox" class="toggle toggle-xs" bind:checked={localApiCfg.url_strict} disabled={$taskRunning || testingApi} />
-              <span class="text-xs text-base-content/60">{$t('config.api.urlStrict')}</span>
-            </label>
-            <p class="text-xs text-base-content/45 mb-1">{$t('config.api.urlStrictHint')}</p>
-            {#if resolvedChatURL}
-              <p class="text-xs text-base-content/65 break-all">
-                {$t('config.api.resolvedUrl')}: <code class="font-mono text-primary/80">{resolvedChatURL}</code>
-              </p>
-            {/if}
-          </div>
-          <div>
-            <span class="text-xs text-base-content/65 mb-0.5 block">{$t('config.api.model')}</span>
-            <input type="text" class="input input-sm w-full" bind:value={localApiCfg.model} placeholder="gpt-4" disabled={$taskRunning || testingApi} />
-          </div>
-          <div>
-            <span class="text-xs text-base-content/65 mb-0.5 block">{$t('config.api.timeout')}</span>
-            <input type="number" class="input input-sm w-full" bind:value={localApiCfg.http_timeout_seconds} disabled={$taskRunning || testingApi} />
-          </div>
-          <div>
-            <span class="text-xs text-base-content/65 mb-0.5 block">{$t('config.api.maxTokens')}</span>
-            <input type="number" class="input input-sm w-full" bind:value={localApiCfg.max_tokens} placeholder="{$t('config.api.maxTokens.placeholder')}" disabled={$taskRunning || testingApi} title={$t('config.api.maxTokens.tooltip')} />
-          </div>
-          <div class="col-span-2">
-            <span class="text-xs text-base-content/65 mb-0.5 block">{$t('config.api.key')}</span>
-            <input type="password" class="input input-sm w-full" bind:value={localApiCfg.api_key} placeholder="sk-..." disabled={$taskRunning || testingApi} />
-          </div>
-        </div>
-        {#if $apiTestResult}
-          <div class="text-xs rounded-md border px-2.5 py-1.5 {$apiTestResult.ok ? 'border-success/40 bg-success/10 text-success' : 'border-error/40 bg-error/10 text-error'}">
-            {#if $apiTestResult.ok}
-              {$t('config.api.testResultOk', { model: $apiTestResult.model })}
-            {:else}
-              {$t('config.api.testResultFail', { error: $apiTestResult.error })}
-            {/if}
-          </div>
-        {/if}
-        <div class="flex justify-end gap-2">
-          <button class="btn btn-xs {$apiTestResult ? ($apiTestResult.ok ? 'btn-success btn-outline' : 'btn-error btn-outline') : 'btn-outline border-base-content/35 hover:border-primary hover:bg-primary hover:text-primary-content'}" on:click={testAPIConfig} disabled={$taskRunning || testingApi}>
-            {#if testingApi}
-              <span class="loading loading-spinner loading-xs"></span>{$t('config.api.testing')}
-            {:else}
-              {$t('config.api.test')}
-            {/if}
-          </button>
-          <button class="btn btn-primary btn-xs" on:click={saveAPIConfig} disabled={$taskRunning || testingApi}>{$t('common.save')}</button>
-        </div>
-      </div>
-    </div>
-
-    <div class="card bg-base-200">
-      <div class="card-body p-4 gap-2">
-        <h3 class="card-title text-base">{$t('config.story.title')}</h3>
+      <div class="card-body p-4 gap-3">
         {#if hasAccepted}
-          <div class="alert alert-warning text-xs py-1.5 px-3">
-            <span>{$t('config.story.acceptedHint')}</span>
-          </div>
+          <div class="alert alert-warning text-sm py-2 px-3"><span>{$t('config.story.acceptedHint')}</span></div>
         {/if}
-        <div class="grid grid-cols-2 gap-x-3 gap-y-1.5">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <span class="text-xs text-base-content/65 mb-0.5 block">{$t('config.story.type')}</span>
-            <input type="text" class="input input-sm w-full" bind:value={localStoryCfg.type} placeholder={$t('config.story.type.placeholder')} disabled={$taskRunning} />
+            <label for="story-type" class="text-sm text-base-content/75 mb-1 block">{$t('config.story.type')}</label>
+            <input id="story-type" type="text" class="input input-sm w-full" bind:value={localStoryCfg.type} placeholder={$t('config.story.type.placeholder')} disabled={$taskRunning} />
           </div>
           <div>
-            <span class="text-xs text-base-content/65 mb-0.5 block">{$t('config.story.titleField')}</span>
-            <input type="text" class="input input-sm w-full" bind:value={localStoryCfg.title} placeholder={$t('config.story.title.placeholder')} disabled={$taskRunning} />
+            <label for="story-title" class="text-sm text-base-content/75 mb-1 block">{$t('config.story.titleField')}</label>
+            <input id="story-title" type="text" class="input input-sm w-full" bind:value={localStoryCfg.title} placeholder={$t('config.story.title.placeholder')} disabled={$taskRunning} />
           </div>
           <div>
-            <span class="text-xs text-base-content/65 mb-0.5 block">{$t('config.story.targetWords')}</span>
-            <input type="number" class="input input-sm w-full" bind:value={localStoryCfg.target_words_per_chapter} disabled={$taskRunning} />
+            <label for="story-words" class="text-sm text-base-content/75 mb-1 block">{$t('config.story.targetWords')}</label>
+            <input id="story-words" type="number" class="input input-sm w-full" bind:value={localStoryCfg.target_words_per_chapter} disabled={$taskRunning} />
+          </div>
+          <div class="hidden sm:block"></div>
+          <div class="sm:col-span-2">
+            <label for="story-style" class="text-sm text-base-content/75 mb-1 block">{$t('config.style.label')}</label>
+            <textarea id="story-style" class="textarea w-full min-h-28 text-base" bind:value={localStoryCfg.writing_style} placeholder={$t('config.style.placeholder')} disabled={$taskRunning}></textarea>
+          </div>
+          <div class="sm:col-span-2">
+            <label for="story-pov" class="text-sm text-base-content/75 mb-1 block">{$t('config.pov.label')}</label>
+            <textarea id="story-pov" class="textarea w-full min-h-20 text-base" bind:value={localStoryCfg.writing_pov} placeholder={$t('config.pov.placeholder')} disabled={$taskRunning}></textarea>
           </div>
         </div>
-        <div class="flex justify-end">
-          <button class="btn btn-primary btn-xs" on:click={saveStoryConfig} disabled={$taskRunning}>{$t('common.save')}</button>
-        </div>
+        <div class="flex justify-end"><button class="btn btn-primary btn-sm" on:click={saveStoryConfig} disabled={$taskRunning}>{$t('common.save')}</button></div>
       </div>
     </div>
-  </div>
-
-  <!-- Writing Style & POV -->
-  <div class="card bg-base-200">
-    <div class="card-body p-4 gap-2">
-      <h3 class="card-title text-base">{$t('config.style.title')}</h3>
-      <div>
-        <span class="text-xs text-base-content/65 mb-0.5 block">{$t('config.style.label')}</span>
-        <textarea class="textarea w-full h-28 text-base" bind:value={localStoryCfg.writing_style} placeholder={$t('config.style.placeholder')} disabled={$taskRunning}></textarea>
-      </div>
-      <div>
-        <span class="text-xs text-base-content/65 mb-0.5 block">{$t('config.pov.label')}</span>
-        <textarea class="textarea w-full h-20 text-base" bind:value={localStoryCfg.writing_pov} placeholder={$t('config.pov.placeholder')} disabled={$taskRunning}></textarea>
-      </div>
-      <div class="flex justify-end">
-        <button class="btn btn-primary btn-xs" on:click={saveStoryConfig} disabled={$taskRunning}>{$t('common.save')}</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Characters -->
+  {:else}
+    <ConfigChangePanel />
+    <header class="mb-1">
+      <h1 class="text-xl font-semibold">{$t('nav.storyData')}</h1>
+      <p class="text-sm text-base-content/65 mt-1">{$t('storyData.intro', { characters: chars.length, worldview: allWvs.length, organizations: orgs.length, relations: rels.length })}</p>
+    </header>
+    <!-- Characters -->
   <div class="card bg-base-200">
     <div class="card-body p-4 gap-2">
       <!-- svelte-ignore a11y-click-events-have-key-events -->
@@ -797,6 +687,9 @@
   </div>
 
   <!-- Relations -->
+  <section id="story-data-relations" class="space-y-3">
+  {#if focusRelations}<h2 class="text-lg font-semibold">{$t('config.rel.title')}</h2>{/if}
+  <Relations />
   <div class="card bg-base-200">
     <div class="card-body p-4 gap-2">
       <!-- svelte-ignore a11y-click-events-have-key-events -->
@@ -872,4 +765,7 @@
       {/if}
     </div>
   </div>
+  </section>
+  <StoryHistory />
+  {/if}
 </div>

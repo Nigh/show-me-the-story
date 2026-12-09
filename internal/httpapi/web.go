@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"runtime/debug"
 	"showmethestory/internal/config"
+	"showmethestory/internal/devlog"
 	"showmethestory/internal/i18n"
 	"showmethestory/internal/sse"
 	"showmethestory/internal/story"
@@ -46,6 +47,7 @@ func StartWebServer(apiCfg *config.APIConfig, apiCfgPath string, logger *sse.Log
 	mux.HandleFunc("GET /api/config/api", h.GetAPIConfig)
 	mux.HandleFunc("PUT /api/config/api", h.PutAPIConfig)
 	mux.HandleFunc("POST /api/config/api/test", h.PostAPITest)
+	mux.HandleFunc("POST /api/config/api/models", h.PostAPIModels)
 
 	// Project-scoped endpoints (require project selection)
 	mux.HandleFunc("GET /api/config", h.GetConfig)
@@ -57,6 +59,7 @@ func StartWebServer(apiCfg *config.APIConfig, apiCfgPath string, logger *sse.Log
 	mux.HandleFunc("GET /api/knowledge", h.GetKnowledge)
 	mux.HandleFunc("POST /api/knowledge/sync", h.PostKnowledgeSync)
 	mux.HandleFunc("POST /api/settings/story-changes", h.PostSettingChange)
+	mux.HandleFunc("GET /api/settings/story-history", h.GetStoryHistory)
 	mux.HandleFunc("DELETE /api/progress", h.DeleteProgress)
 	mux.HandleFunc("GET /api/status", h.GetStatus)
 
@@ -66,6 +69,8 @@ func StartWebServer(apiCfg *config.APIConfig, apiCfgPath string, logger *sse.Log
 	mux.HandleFunc("POST /api/story/review", h.PostPlanningReview)
 	mux.HandleFunc("POST /api/story/resume", h.PostStoryResume)
 	mux.HandleFunc("POST /api/outline/characters/confirm", h.PostOutlineCharactersConfirm)
+	mux.HandleFunc("POST /api/outline/entities/confirm", h.PostOutlineEntitiesConfirm)
+	mux.HandleFunc("POST /api/outline/entities/retry", h.PostOutlineEntitiesRetry)
 	mux.HandleFunc("PUT /api/outline/{num}", h.PutChapterOutline)
 
 	mux.HandleFunc("GET /api/chapters/{num}", h.GetChapterContent)
@@ -433,6 +438,8 @@ func recoveryMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer func() {
 			if err := recover(); err != nil {
+				devlog.Event("error", "http_panic", "method", r.Method, "route", r.Pattern,
+					"panic_type", fmt.Sprintf("%T", err), "stack", string(debug.Stack()))
 				log.Printf("[PANIC] %s %s: %v\n%s", r.Method, r.URL.Path, err, debug.Stack())
 				http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 			}

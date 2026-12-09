@@ -157,6 +157,10 @@ var errorCatalog = map[string]map[string]string{
 		LangZH: "当前不在大纲阶段",
 		LangEN: "Not in outline phase",
 	},
+	"outline_entity_retry_unavailable": {
+		LangZH: "此批资料提取没有可重试的失败记录，请刷新页面后重试",
+		LangEN: "This batch has no failed extraction to retry. Refresh the page and try again.",
+	},
 	"phase_not_writing": {
 		LangZH: "当前不在写作阶段",
 		LangEN: "Not in writing phase",
@@ -253,6 +257,7 @@ var errorCatalog = map[string]map[string]string{
 		LangZH: "序列化API配置失败: %s",
 		LangEN: "Failed to serialise API config: %s",
 	},
+	"api_models_failed": {LangZH: "获取模型列表失败，可继续手动输入模型名称：%s", LangEN: "Could not load models; you can still enter a model name manually: %s"},
 	"api_test_timeout": {
 		LangZH: "连接超时（15秒）",
 		LangEN: "Connection timed out (15s)",
@@ -349,6 +354,7 @@ var errorCatalog = map[string]map[string]string{
 		LangZH: "没有启用的润色技能，请先在技能管理页启用 polish 类技能",
 		LangEN: "No polish skill enabled; enable a polish-type skill on the Skills page first",
 	},
+	"chapter_confirm_empty": {LangZH: "章节正文为空，请重新生成后再确认", LangEN: "Chapter prose is empty; regenerate before accepting"},
 	"chapter_content_empty": {
 		LangZH: "章节内容为空，无法润色",
 		LangEN: "Chapter content is empty; cannot polish",
@@ -457,16 +463,16 @@ var errorCatalog = map[string]map[string]string{
 // be language-aware so an English project doesn't get a Chinese system role.
 var systemPrompts = map[string]map[string]string{
 	"outline_editor_json": {
-		LangZH: "你是一位专业的小说策划编辑。请严格按照要求的JSON格式输出，不要添加任何额外文字或markdown代码块标记。",
-		LangEN: "You are a professional novel-planning editor. Output strict JSON exactly as requested — no extra prose, no markdown code fences.",
+		LangZH: "你是一位专业的小说策划编辑。请严格按照要求的JSON格式输出，不要添加任何额外文字或markdown代码块标记。JSON 字符串中的双引号、反斜杠和换行必须正确转义。章节 title 字段只写章名，不含章号、「第 N 章」或「Chapter N」前缀，也不加包裹章名的引号。",
+		LangEN: "You are a professional novel-planning editor. Output strict JSON exactly as requested — no extra prose, no markdown code fences. Correctly escape double quotes, backslashes, and newlines inside JSON strings. Chapter title fields must contain only the chapter name, without chapter numbers, a \"Chapter N\" or \"第 N 章\" prefix, or surrounding quotation marks.",
 	},
 	"outline_editor_locked_json": {
-		LangZH: "你是一位小说策划编辑。请严格按照要求的JSON格式输出，不要添加任何额外文字或markdown代码块标记。已锁定的章节内容不可修改。",
-		LangEN: "You are a novel-planning editor. Output strict JSON exactly as requested — no extra prose, no markdown code fences. Locked chapters may not be modified.",
+		LangZH: "你是一位小说策划编辑。请严格按照要求的JSON格式输出，不要添加任何额外文字或markdown代码块标记。JSON 字符串中的双引号、反斜杠和换行必须正确转义。章节 title 字段只写章名，不含章号、「第 N 章」或「Chapter N」前缀，也不加包裹章名的引号。已锁定的章节内容不可修改。",
+		LangEN: "You are a novel-planning editor. Output strict JSON exactly as requested — no extra prose, no markdown code fences. Correctly escape double quotes, backslashes, and newlines inside JSON strings. Chapter title fields must contain only the chapter name, without chapter numbers, a \"Chapter N\" or \"第 N 章\" prefix, or surrounding quotation marks. Locked chapters may not be modified.",
 	},
 	"outline_editor_brief_json": {
-		LangZH: "你是一位严谨的小说策划编辑。请严格按照要求的JSON格式输出，不要添加任何额外文字。",
-		LangEN: "You are a strict novel-planning editor. Output strict JSON exactly as requested — no extra prose.",
+		LangZH: "你是一位严谨的小说策划编辑。请严格按照要求的JSON格式输出，不要添加任何额外文字。JSON 字符串中的双引号、反斜杠和换行必须正确转义。章节 title 字段只写章名，不含章号、「第 N 章」或「Chapter N」前缀，也不加包裹章名的引号。",
+		LangEN: "You are a strict novel-planning editor. Output strict JSON exactly as requested — no extra prose. Correctly escape double quotes, backslashes, and newlines inside JSON strings. Chapter title fields must contain only the chapter name, without chapter numbers, a \"Chapter N\" or \"第 N 章\" prefix, or surrounding quotation marks.",
 	},
 	"summary_analyst": {
 		LangZH: "你是一位精准的小说叙事状态分析师。",
@@ -491,6 +497,10 @@ var systemPrompts = map[string]map[string]string{
 	"outline_character_checker_json": {
 		LangZH: "你是一位严谨的小说设定编辑。请严格按照要求的JSON格式输出，不要添加任何额外文字。拿不准时视为无未登记人物。",
 		LangEN: "You are a strict story-settings editor. Output strict JSON exactly as requested — no extra prose. When unsure, treat as no unregistered characters.",
+	},
+	"outline_entity_suggestions_json": {
+		LangZH: "你是一位谨慎的小说资料编辑。只依据提供的大纲原文提出角色、世界观、组织或关系建议；无证据时不猜测。严格输出 JSON，不要添加额外文字。",
+		LangEN: "You are a careful story-reference editor. Suggest characters, worldview entries, organizations, or relationships only from the supplied outline text; do not guess without evidence. Output strict JSON with no extra text.",
 	},
 	"writing_conflict_analyst_json": {
 		LangZH: "你是一位资深小说编辑，擅长诊断大纲、伏笔与前情之间的矛盾。请严格按照要求的JSON格式输出，不要添加任何额外文字。",

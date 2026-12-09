@@ -2,8 +2,10 @@ package story
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"showmethestory/internal/config"
+	"showmethestory/internal/fsutil"
 	"showmethestory/internal/i18n"
 	"showmethestory/internal/sse"
 	"strings"
@@ -120,7 +122,8 @@ func GenerateOutlineBatch(ctx context.Context, apiCfg *config.APIConfig, cfg *co
 	}
 	synopsis := strings.TrimSpace(req.Synopsis)
 	previous := BuildPlanningHistory(&next, synopsis+"\n"+req.LongTermDirection, cfg.Language)
-	selectedSettings, _ := retrieveSettings(settings, synopsis+"\n"+req.LongTermDirection, settingsContextRunes)
+	query := synopsis + "\n" + req.LongTermDirection
+	selectedSettings := batchSettings(settings, query)
 	template := cfg.Prompts.ContinuationOutlineGeneration
 	// Always add the explicit scope, including for previously saved custom templates.
 	template += batchScopeTemplate(cfg.Language)
@@ -133,28 +136,51 @@ func GenerateOutlineBatch(ctx context.Context, apiCfg *config.APIConfig, cfg *co
 		"StartNum": fmt.Sprint(start), "EndNum": fmt.Sprint(start + req.ChapterCount - 1),
 		"UserRequirements": synopsis, "LongTermDirection": strings.TrimSpace(req.LongTermDirection),
 	}
+	settingsPrompt := batchSettingsPrompt(selectedSettings, cfg.Language)
+	var correctionPrompt string
 	needsTitle := start == 1 && preferUserValue(cfg.Story.Title, state.Title) == ""
 	var chapters []OutlineChapter
 	var generatedTitle string
-	for attempt := 0; attempt < 3; attempt++ {
-		resp, err := generateOutlineChaptersOnly(ctx, apiCfg, cfg, selectedSettings, template, data, logger)
+	for correction := 0; ; correction++ {
+		for attempt := 0; attempt < 3; attempt++ {
+			resp, err := generateOutlineChaptersOnly(ctx, apiCfg, cfg, selectedSettings, template, data, settingsPrompt+correctionPrompt, logger)
+			if err != nil {
+				return err
+			}
+			chapters = resp.Chapters
+			generatedTitle = strings.TrimSpace(resp.Title)
+			valid := len(chapters) == req.ChapterCount && (!needsTitle || generatedTitle != "")
+			for i, ch := range chapters {
+				if ch.Num != start+i {
+					valid = false
+				}
+			}
+			if valid {
+				break
+			}
+			if attempt == 2 {
+				return fmt.Errorf("%s", i18n.T(cfg.Language, "batch_response_invalid"))
+			}
+		}
+		if selectedSettings == nil {
+			break
+		}
+		conflicts, err := checkBatchSettings(ctx, apiCfg, cfg.Language, settings, query, chapters, logger)
 		if err != nil {
 			return err
 		}
-		chapters = resp.Chapters
-		generatedTitle = strings.TrimSpace(resp.Title)
-		valid := len(chapters) == req.ChapterCount && (!needsTitle || generatedTitle != "")
-		for i, ch := range chapters {
-			if ch.Num != start+i {
-				valid = false
-			}
-		}
-		if valid {
+		if conflicts == "" {
 			break
 		}
-		if attempt == 2 {
-			return fmt.Errorf("%s", i18n.T(cfg.Language, "batch_response_invalid"))
+		if correction == 1 {
+			return fmt.Errorf("%s", strings.TrimSpace(conflicts))
 		}
+		instruction := "\n请纠正以下设定冲突，重新返回完整批次的 JSON。"
+		if i18n.NormalizeLanguage(cfg.Language) == i18n.LangEN {
+			instruction = "\nCorrect the following setting conflicts and return the complete batch JSON."
+		}
+		draft, _ := json.Marshal(OutlineResponse{Title: generatedTitle, Chapters: chapters})
+		correctionPrompt = instruction + conflicts + "\n" + string(draft)
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -171,12 +197,33 @@ func GenerateOutlineBatch(ctx context.Context, apiCfg *config.APIConfig, cfg *co
 		next.Title = generatedTitle
 	}
 	next.LongTermDirection = strings.TrimSpace(req.LongTermDirection)
+	next.LastOutlineCharacterReport = nil
+	keptSuggestions := next.OutlineEntitySuggestions[:0]
+	for _, suggestion := range next.OutlineEntitySuggestions {
+		if suggestion.BatchID != id {
+			keptSuggestions = append(keptSuggestions, suggestion)
+		}
+	}
+	next.OutlineEntitySuggestions = keptSuggestions
+	next.OutlineEntityBatchStatuses = make(map[int]string, len(state.OutlineEntityBatchStatuses)+1)
+	for batchID, status := range state.OutlineEntityBatchStatuses {
+		next.OutlineEntityBatchStatuses[batchID] = status
+	}
+	next.OutlineEntityBatchStatuses[id] = "preparing"
+	next.OutlineEntityBatchID = id
+	next.OutlineEntityStatus = "preparing"
+	next.OutlineEntityErrorKey = ""
 	next.Phase = "writing"
 	next.BookStatus = BookStatusActive
 	if err := SaveProgress(path, &next); err != nil {
 		return err
 	}
 	*state = next
-	runOutlinePostProcessChecks(ctx, apiCfg, cfg, state, settings, path, logger)
+	runOutlinePostProcessChecks(ctx, apiCfg, cfg, state, path, logger)
+	if err := RunOutlineEntitySuggestionCheck(ctx, apiCfg, cfg, state, settings, id, path, logger); err != nil {
+		if _, ok := fsutil.AsSaveError(err); ok {
+			return err
+		}
+	}
 	return nil
 }

@@ -54,11 +54,13 @@ body {
 
 /* Application shell and interaction system. */
 .app-shell { height: 100dvh; }
-.app-header { flex-wrap: wrap; align-content: center; padding-block: .5rem; }
+.app-header { align-content: center; padding-block: .5rem; }
 .app-brand { letter-spacing: -0.015em; }
-.app-project-title { flex: 1 1 20rem; overflow-wrap: anywhere; }
+.app-project-title { max-width: 100%; overflow-wrap: anywhere; }
+.app-navigation { width: clamp(7rem, 19vw, 12rem); }
+.app-navigation .nav-item { height: auto; min-height: 2rem; padding-block: .25rem; overflow-wrap: anywhere; white-space: normal; }
 .workspace { position: relative; }
-.workspace-main > * { max-width: 96rem; margin-inline: auto; }
+.workspace-main > :not(.api-settings-form) { max-width: 96rem; margin-inline: auto; }
 .nav-divider { height: 1px; margin: .45rem .75rem; background: var(--surface-border); }
 .nav-item { transition: background-color 160ms ease-out, color 160ms ease-out; }
 .workspace-scrim { display: none; }
@@ -74,9 +76,30 @@ body {
 .badge { font-weight: 500; }
 .alert { border: 1px solid color-mix(in oklch, currentColor 22%, transparent); }
 .chapter-content { max-width: 75ch; margin-inline: auto; }
+.scope-tooltip { position: relative; }
+.scope-tooltip::after {
+  content: attr(data-scope);
+  position: absolute;
+  z-index: 100;
+  top: calc(100% + .35rem);
+  left: 50%;
+  transform: translateX(-50%);
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  white-space: nowrap;
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-field);
+  background: var(--color-base-300);
+  color: var(--color-base-content);
+  padding: .2rem .45rem;
+  font: .75rem var(--font-mono);
+  transition: opacity 120ms ease-out;
+}
+.scope-tooltip:hover::after, .scope-tooltip:focus-visible::after { visibility: visible; opacity: 1; }
 
 @media (max-width: 1279px) {
-  .assistant-panel { position: absolute; z-index: 80; inset-block: 0; right: 0; width: min(28rem, 92vw); max-width: none; transform: translateX(100%); visibility: hidden; pointer-events: none; transition: transform 200ms ease-out; border-left: 1px solid var(--surface-border); }
+  .assistant-panel { position: absolute; z-index: 80; inset-block: 0; right: 0; width: min(28rem, 100%); min-width: 0; max-width: none; transform: translateX(100%); visibility: hidden; pointer-events: none; transition: transform 200ms ease-out; border-left: 1px solid var(--surface-border); }
   .assistant-panel.drawer-open { transform: translateX(0); visibility: visible; pointer-events: auto; }
 }
 
@@ -84,15 +107,8 @@ body {
   .workspace-scrim { display: block; position: absolute; z-index: 70; inset: 0; border: 0; background: rgb(0 0 0 / .58); }
 }
 
-@media (max-width: 1023px) {
-  .app-navigation { position: absolute; z-index: 80; inset-block: 0; left: 0; width: min(18rem, 84vw); transform: translateX(-100%); visibility: hidden; pointer-events: none; transition: transform 200ms ease-out; }
-  .app-navigation.drawer-open { transform: translateX(0); visibility: visible; pointer-events: auto; }
-}
-
 @media (max-width: 767px) {
-  .app-header { padding-inline: .5rem; gap: .25rem; }
-  .app-brand, .app-header > .badge-ghost, .app-header > a.badge { display: none; }
-  .app-project-title { flex-basis: 100%; order: 10; }
+  .app-navigation .nav-item { padding-inline: .5rem; }
   .workspace-main { padding: .75rem; }
   .card-body { padding: .875rem; }
   .writing-grid, .proofread-grid, .grid.grid-cols-2 { grid-template-columns: minmax(0, 1fr); }

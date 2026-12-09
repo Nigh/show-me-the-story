@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"showmethestory/internal/prose"
 	"showmethestory/internal/sse"
 	"showmethestory/internal/story"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -56,6 +58,7 @@ type Handlers struct {
 	forceKnowledgeSync bool
 	skipKnowledgeSync  bool
 	autoConfirm        bool // 自动确认模式：章节生成完成后自动确认并继续生成下一章
+	taskSequence       uint64
 
 	lastChatMessage   string             // 缓存最后发送的聊天消息，用于重试
 	lastReconcileBody config.StoryConfig // 缓存最后的设定协调请求
@@ -166,6 +169,18 @@ func (h *Handlers) ensureProject(w http.ResponseWriter, r *http.Request) bool {
 
 // writeErrorReq writes a JSON error response, picking message language from the request.
 func (h *Handlers) writeErrorReq(w http.ResponseWriter, r *http.Request, code int, key string, args ...any) {
+	attrs := []any{"method", r.Method, "route", r.Pattern, "status_code", code, "error_key", key}
+	for _, arg := range args {
+		if err, ok := arg.(error); ok {
+			attrs = append(attrs, devlog.ErrorAttrs(err)...)
+			if saveErr, ok := fsutil.AsSaveError(err); ok {
+				attrs = append(attrs, "file", filepath.Base(saveErr.Path), "stage", saveErr.Stage,
+					"original_preserved", saveErr.OriginalPreserved, "backup_file", filepath.Base(saveErr.BackupPath),
+					"restore_failed", saveErr.RestoreErr != nil)
+			}
+		}
+	}
+	devlog.Event("warn", "http_request_failed", attrs...)
 	lang := i18n.FromRequest(r)
 	response := map[string]interface{}{"error": i18n.T(lang, key, args...)}
 	for _, arg := range args {
@@ -197,7 +212,7 @@ func (h *Handlers) tryStartTask() bool {
 	h.taskMu.Lock()
 	defer h.taskMu.Unlock()
 	if h.taskRunning || h.activeWork > 0 {
-		devlog.Log("tryStartTask rejected running=%v activeWork=%d", h.taskRunning, h.activeWork)
+		devlog.Event("info", "task_reservation_rejected", "task_id", devlog.TaskID(h.taskCtx), "running", h.taskRunning, "active_work", h.activeWork)
 		return false
 	}
 	h.taskRunning = true
@@ -206,10 +221,17 @@ func (h *Handlers) tryStartTask() bool {
 	h.skipKnowledgeSync = false
 	h.activeWork = 1
 	ctx, cancel := context.WithCancel(context.Background())
+	h.taskSequence++
+	taskID := strconv.FormatUint(h.taskSequence, 10)
+	ctx = devlog.WithTask(ctx, taskID)
+	h.projectMu.RLock()
+	projectID := fmt.Sprintf("%x", sha256.Sum256([]byte(h.projectName)))
+	h.projectMu.RUnlock()
+	h.logger.SetDiagnosticContext(taskID, projectID[:16])
 	ctx, h.taskTokens = llm.WithTaskTokens(ctx, h.logger)
 	h.taskCtx = ctx
 	h.taskCancel = cancel
-	devlog.Log("tryStartTask ok activeWork=1")
+	devlog.Event("info", "task_reserved", "task_id", taskID, "project_id", projectID[:16])
 	return true
 }
 
@@ -238,8 +260,9 @@ func (h *Handlers) endTask() {
 		}
 	}
 	aw, running := h.activeWork, h.taskRunning
+	taskID := devlog.TaskID(h.taskCtx)
 	h.taskMu.Unlock()
-	devlog.Log("endTask activeWork=%d running=%v cancelled=%v", aw, running, cancelled)
+	devlog.Event("info", "task_released", "task_id", taskID, "active_work", aw, "running", running, "context_cancel_called", cancelled)
 }
 
 // startChildWork 增加活跃工作计数（用于 Agent 子任务），不创建新 context
@@ -247,11 +270,11 @@ func (h *Handlers) startChildWork() bool {
 	h.taskMu.Lock()
 	defer h.taskMu.Unlock()
 	if !h.taskRunning {
-		devlog.Log("startChildWork rejected taskRunning=false")
+		devlog.Event("info", "child_work_rejected", "task_id", devlog.TaskID(h.taskCtx), "running", false)
 		return false
 	}
 	h.activeWork++
-	devlog.Log("startChildWork ok activeWork=%d", h.activeWork)
+	devlog.Event("info", "child_work_started", "task_id", devlog.TaskID(h.taskCtx), "active_work", h.activeWork)
 	return true
 }
 
@@ -330,7 +353,7 @@ func (h *Handlers) PostTaskStop(w http.ResponseWriter, r *http.Request) {
 	if h.taskCancel != nil {
 		h.taskCancel()
 	}
-	devlog.Log("task_stop requested activeWork=%d current=%s", h.activeWork, h.logger.CurrentTask())
+	devlog.Event("info", "task_stop_requested", "task_id", devlog.TaskID(h.taskCtx), "active_work", h.activeWork, "task", h.logger.CurrentTask())
 	h.taskMu.Unlock()
 	h.writeJSON(w, http.StatusOK, map[string]string{"status": "stopping"})
 }
@@ -366,6 +389,27 @@ func (h *Handlers) PutAPIConfig(w http.ResponseWriter, r *http.Request) {
 
 	h.apiCfg = &newCfg
 	h.writeJSON(w, http.StatusOK, h.apiCfg)
+}
+
+func (h *Handlers) PostAPIModels(w http.ResponseWriter, r *http.Request) {
+	if h.rejectIfTaskRunning(w, r) {
+		return
+	}
+	var cfg config.APIConfig
+	if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
+		h.writeErrorReq(w, r, http.StatusBadRequest, "invalid_json", err)
+		return
+	}
+	if strings.TrimSpace(cfg.BaseURL) == "" {
+		h.writeErrorReq(w, r, http.StatusBadRequest, "api_models_failed", "API base URL is required")
+		return
+	}
+	models, err := llm.FetchModels(r.Context(), &cfg)
+	if err != nil {
+		h.writeErrorReq(w, r, http.StatusBadGateway, "api_models_failed", err)
+		return
+	}
+	h.writeJSON(w, http.StatusOK, models)
 }
 
 func (h *Handlers) PostAPITest(w http.ResponseWriter, r *http.Request) {
@@ -797,7 +841,6 @@ func (h *Handlers) PostOutlineRevise(w http.ResponseWriter, r *http.Request) {
 		h.writeErrorReq(w, r, http.StatusConflict, "task_running_wait")
 		return
 	}
-
 	var body struct {
 		Feedback string `json:"feedback"`
 	}
@@ -806,6 +849,7 @@ func (h *Handlers) PostOutlineRevise(w http.ResponseWriter, r *http.Request) {
 		h.writeErrorReq(w, r, http.StatusBadRequest, "missing_feedback")
 		return
 	}
+	h.forceKnowledgeSync = true
 
 	go func() {
 		defer h.endTask()
@@ -942,6 +986,10 @@ func (h *Handlers) PostChapterGenerate(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 			if err := story.ConfirmChapterAction(h.state, h.progressPath); err != nil {
+				if errors.Is(err, story.ErrEmptyChapter) {
+					h.writeErrorReq(w, r, http.StatusBadRequest, "chapter_confirm_empty")
+					return
+				}
 				h.logger.WarnKey("log.chapter_autoconfirm_failed", err)
 				break
 			}
@@ -1071,7 +1119,11 @@ func (h *Handlers) PostChapterConfirm(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := story.ConfirmChapterAction(h.state, h.progressPath); err != nil {
-		h.writeErrorReq(w, r, http.StatusBadRequest, "invalid_json", err.Error())
+		if errors.Is(err, story.ErrEmptyChapter) {
+			h.writeErrorReq(w, r, http.StatusBadRequest, "chapter_confirm_empty")
+			return
+		}
+		h.writeErrorReq(w, r, http.StatusBadRequest, "invalid_json", err)
 		return
 	}
 
@@ -1285,7 +1337,30 @@ func (h *Handlers) DeleteChapter(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	num, err := story.DeleteFrontierChapter(h.state, h.projectDir())
+	idx, err := story.ResolveDeleteChapterTarget(h.state)
+	if err != nil {
+		h.writeErrorReq(w, r, http.StatusConflict, "delete_frontier_unavailable")
+		return
+	}
+	num, err := strconv.Atoi(r.URL.Query().Get("num"))
+	before := h.state.Chapters[idx]
+	expectedRev := ""
+	if before.Content != "" {
+		expectedRev = story.ChapterRevision(before)
+	}
+	if err != nil || before.Num != num || r.Header.Get("X-Content-Rev") != expectedRev {
+		h.writeErrorReq(w, r, http.StatusConflict, "content_version_conflict")
+		return
+	}
+	after := before
+	after.Blocks = nil
+	opts := story.FactEditOptions{ContentRev: r.Header.Get("X-Content-Rev"), ConfirmFactImpact: r.Header.Get("X-Confirm-Fact-Impact") == "true"}
+	if err := story.ValidateFactEdit(h.state, before, after, opts, i18n.FromRequest(r)); err != nil {
+		h.writeErrorReq(w, r, http.StatusConflict, "invalid_json", err)
+		return
+	}
+
+	num, err = story.DeleteFrontierChapter(h.state, h.progressPath)
 	if err != nil {
 		switch err {
 		case story.ErrNoChaptersToDelete:
@@ -1297,11 +1372,6 @@ func (h *Handlers) DeleteChapter(w http.ResponseWriter, r *http.Request) {
 		default:
 			h.writeErrorReq(w, r, http.StatusInternalServerError, "save_progress_failed", err)
 		}
-		return
-	}
-
-	if err := story.SaveProgress(h.progressPath, h.state); err != nil {
-		h.writeErrorReq(w, r, http.StatusInternalServerError, "save_progress_failed", err)
 		return
 	}
 
@@ -1326,6 +1396,12 @@ func (h *Handlers) DeleteOutline(w http.ResponseWriter, r *http.Request) {
 	h.state.Title = ""
 	h.state.CorePrompt = ""
 	h.state.OutlineBatches = nil
+	h.state.OutlineEntitySuggestions = nil
+	h.state.OutlineEntityBatchID = 0
+	h.state.OutlineEntityStatus = ""
+	h.state.OutlineEntityErrorKey = ""
+	h.state.OutlineEntityBatchStatuses = nil
+	h.state.LastOutlineCharacterReport = nil
 	h.state.Chapters = nil
 	h.state.StoryConfigSnapshot = nil
 	h.state.CurrentChapterIndex = 0
@@ -1380,13 +1456,56 @@ func (h *Handlers) PutChapterOutline(w http.ResponseWriter, r *http.Request) {
 		h.writeErrorReq(w, r, http.StatusInternalServerError, "save_progress_failed", err)
 		return
 	}
-
 	h.logger.SuccessKey("log.chapter_outline_updated", num)
 	h.writeJSON(w, http.StatusOK, story.ProgressView(h.state))
-	if len(h.state.Foreshadows) > 0 {
-		background = true
-		go h.runForeshadowOutlineCheck()
+	batchID := 0
+	for _, batch := range h.state.OutlineBatches {
+		if num >= batch.StartCh && num <= batch.EndCh {
+			batchID = batch.ID
+			break
+		}
 	}
+	needsSourceSync := false
+	for _, change := range h.settings.StoryChanges {
+		if change.SourceKind == "outline" && change.Source.Chapter == num {
+			needsSourceSync = true
+			break
+		}
+	}
+	if len(h.state.Foreshadows) == 0 && batchID == 0 && !needsSourceSync {
+		return
+	}
+	h.forceKnowledgeSync = needsSourceSync
+	background = true
+	go func() {
+		defer h.endTask()
+		success := true
+		if len(h.state.Foreshadows) > 0 || batchID > 0 {
+			h.logger.TaskStart("outline_revision")
+		}
+		ctx := h.activateSkills(h.taskCtx, story.SkillScopeOutlineGenerate, true)
+		if len(h.state.Foreshadows) > 0 {
+			h.logger.TaskStart("foreshadow_outline_check")
+			foreshadowCtx := h.activateSkills(ctx, story.SkillScopeForeshadowPlan, true)
+			err := story.RunForeshadowOutlineCheckAndSave(foreshadowCtx, h.apiCfg, h.cfg, h.state, h.progressPath, h.logger)
+			h.logger.TaskEnd("foreshadow_outline_check", err == nil)
+			if err != nil {
+				success = false
+			}
+		}
+		if batchID > 0 {
+			h.logger.TaskStart("outline_entity_suggestions")
+			err := story.RunOutlineEntitySuggestionCheck(ctx, h.apiCfg, h.cfg, h.state, h.settings, batchID, h.progressPath, h.logger)
+			h.logger.TaskEnd("outline_entity_suggestions", err == nil)
+			if err != nil {
+				success = false
+			}
+		}
+		if len(h.state.Foreshadows) > 0 || batchID > 0 {
+			h.logger.TaskEnd("outline_revision", success)
+		}
+		h.broadcastProgress()
+	}()
 }
 
 func (h *Handlers) PostSettingsReconcile(w http.ResponseWriter, r *http.Request) {
@@ -1533,6 +1652,7 @@ func (h *Handlers) GetStatus(w http.ResponseWriter, r *http.Request) {
 		"is_task_running":  running,
 		"auto_confirm":     h.isAutoConfirmOn(),
 		"project_language": lang,
+		"task_activity":    h.logger.CurrentTaskActivity(),
 	}
 	if running {
 		resp["active_work"] = h.activeWorkCount()
@@ -1913,7 +2033,6 @@ func (h *Handlers) PostOutlineGenerateContinuation(w http.ResponseWriter, r *htt
 		h.writeErrorReq(w, r, http.StatusConflict, "task_running_wait")
 		return
 	}
-
 	// The same batch endpoint handles initial planning, append and explicit last-batch replacement.
 	if !story.ContinuationOutlineAllowed(h.state.Phase, len(h.state.Chapters)) {
 		h.endTask()
@@ -1932,6 +2051,7 @@ func (h *Handlers) PostOutlineGenerateContinuation(w http.ResponseWriter, r *htt
 		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
+	h.forceKnowledgeSync = true
 
 	go func() {
 		defer h.endTask()

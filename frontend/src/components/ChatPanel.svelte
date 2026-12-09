@@ -2,9 +2,8 @@
   import { onMount, afterUpdate } from 'svelte';
   import { api } from '../lib/api.js';
   import { renderMarkdown } from '../lib/markdown.js';
-  import { chatSessions, currentChatSession, addToast, showConfirm, taskRunning, lastFailedTask, logEntries, currentTaskName } from '../lib/stores.js';
+  import { chatSessions, currentChatSession, addToast, showConfirm, taskRunning, lastFailedTask } from '../lib/stores.js';
   import { t, uiLocale, formatToolResult } from '../lib/i18n/index.js';
-  import TaskTokenBadge from './TaskTokenBadge.svelte';
 
   export let contextPage = 'config';
 
@@ -18,8 +17,6 @@
   $: msgs = ($currentChatSession?.messages || []);
   $: streamingText = $currentChatSession?.streaming_text || '';
   $: pendingTools = $currentChatSession?.pending_tool_calls || [];
-  $: taskLogs = ($logEntries || []).slice(-20);
-  let taskStatusCollapsed = false;
 
   const dangerTools = new Set(['delete_chapter', 'delete_chapters_from', 'delete_outline', 'reset_progress']);
 
@@ -252,7 +249,7 @@
       <svg xmlns="http://www.w3.org/2000/svg" class="h-3 w-3 transition-transform" class:rotate-180={showSessionList} fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" /></svg>
     </button>
     <span class="text-sm text-base-content/65 truncate flex-1">
-      {$currentChatSession?.title || $t('chat.session.placeholder')}
+      {$currentChatSession && msgs.length === 0 ? $t('chat.session.defaultTitle') : $currentChatSession?.title || $t('chat.session.placeholder')}
     </span>
     {#if $taskRunning}
       <button class="btn btn-error btn-xs gap-1" on:click={stopTask}>{$t('chat.session.stop')}</button>
@@ -279,38 +276,6 @@
       {/each}
       {#if sessions.length === 0}
         <div class="px-3 py-2 text-sm text-base-content/65">{$t('chat.session.empty')}</div>
-      {/if}
-    </div>
-  {/if}
-
-  <!-- 任务状态 -->
-  {#if $taskRunning || taskLogs.length > 0}
-    <div class="border-b border-base-content/10 shrink-0">
-      <!-- svelte-ignore a11y-click-events-have-key-events -->
-      <!-- svelte-ignore a11y-no-static-element-interactions -->
-      <div class="px-3 py-1.5 cursor-pointer hover:bg-base-300/50" on:click={() => taskStatusCollapsed = !taskStatusCollapsed}>
-        <div class="flex items-center gap-2">
-          {#if $taskRunning}
-            <span class="loading loading-spinner loading-xs text-warning"></span>
-          {:else}
-            <span class="text-success text-xs">●</span>
-          {/if}
-          <span class="text-xs font-semibold text-base-content/70">{$currentTaskName || $t('chat.task.placeholder')}{$taskRunning ? $t('chat.task.running') : $t('chat.task.ended')}</span>
-          <span class="text-xs text-base-content/65 ml-auto">{taskStatusCollapsed ? $t('chat.task.expand') : $t('chat.task.collapse')}</span>
-        </div>
-        {#if $taskRunning}
-          <div class="mt-1 pl-5"><TaskTokenBadge className="badge badge-xs badge-info gap-1 font-mono whitespace-nowrap" /></div>
-        {/if}
-      </div>
-      {#if !taskStatusCollapsed && taskLogs.length > 0}
-        <div class="max-h-[150px] overflow-y-auto px-3 py-1 font-mono text-xs leading-relaxed space-y-0.5">
-          {#each taskLogs as entry}
-            <div class="flex gap-2">
-              <span class="text-base-content/30 shrink-0">{entry.time}</span>
-              <span class={entry.level === 'error' ? 'text-error' : entry.level === 'warn' ? 'text-warning' : entry.level === 'success' ? 'text-success' : 'text-base-content/60'}>{entry.msg}</span>
-            </div>
-          {/each}
-        </div>
       {/if}
     </div>
   {/if}

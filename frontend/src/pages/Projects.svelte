@@ -155,7 +155,7 @@
           disabled={creating}
         />
         <div class="flex flex-wrap items-center justify-between gap-3">
-          <div class="flex items-center gap-2">
+          <div class="flex flex-wrap items-center gap-2">
             <span class="text-xs text-base-content/65">{$t('projects.create.lang')}</span>
             <div class="tabs tabs-box tabs-sm" role="tablist">
               <button type="button" role="tab" class="tab tab-sm" class:tab-active={newProjectLang === 'zh'} aria-selected={newProjectLang === 'zh'} disabled={creating} on:click={() => newProjectLang = 'zh'}>中文</button>
@@ -202,7 +202,7 @@
               <!-- svelte-ignore a11y-click-events-have-key-events -->
               <!-- svelte-ignore a11y-no-static-element-interactions -->
               <div
-                class="flex items-center gap-3 bg-base-300 rounded-lg p-3 transition-colors group {p.compatibility === 'supported' ? 'cursor-pointer hover:bg-base-300/80' : 'opacity-60'}"
+                class="flex flex-wrap items-center gap-2 bg-base-300 rounded-lg p-3 transition-colors group @sm:flex-nowrap @sm:gap-3 {p.compatibility === 'supported' ? 'cursor-pointer hover:bg-base-300/80' : 'opacity-60'}"
                 class:ring-1={$currentProject === p.name}
                 class:ring-primary={$currentProject === p.name}
                 on:click={() => selectProject(p.name)}
@@ -210,7 +210,7 @@
                 <div class="w-9 h-9 rounded-lg bg-primary/20 text-primary flex items-center justify-center text-sm font-bold shrink-0">
                   {(p.name || '?')[0]}
                 </div>
-                <div class="flex-1 min-w-0">
+                <div class="min-w-0 flex-1 basis-[calc(100%-3rem)] @sm:basis-0">
                   <div class="text-sm font-medium truncate flex items-center gap-2">
                     <span class="truncate" title={p.name}>{p.name}</span>
                     <span class="badge badge-accent badge-xs uppercase shrink-0">{(p.language || 'zh') === 'en' ? 'EN' : 'ZH'}</span>

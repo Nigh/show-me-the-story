@@ -493,6 +493,8 @@ func ReviseSpecificChapterAction(ctx context.Context, apiCfg *config.APIConfig, 
 	return nil
 }
 
+var ErrEmptyChapter = fmt.Errorf("chapter prose is empty; regenerate before accepting")
+
 func ConfirmChapterAction(state *Progress, progressPath string) error {
 	original := state
 	next := *state
@@ -511,6 +513,10 @@ func ConfirmChapterAction(state *Progress, progressPath string) error {
 	ch := &state.Chapters[chapterIdx]
 	if ch.Status != StatusReview {
 		return fmt.Errorf("当前章节不在审核状态，无法确认")
+	}
+
+	if strings.TrimSpace(ch.Content) == "" {
+		return ErrEmptyChapter
 	}
 
 	ch.Status = StatusAccepted
@@ -579,7 +585,7 @@ func generateChapterContentStream(ctx context.Context, apiCfg *config.APIConfig,
 
 	// 通知前端清空流式缓冲（事实核查重试/自动连写时避免内容叠加）
 	logger.StreamStart(idx)
-	content, err := llm.CallAPIStream(ctx, apiCfg, systemPrompt, userPrompt, onChunk)
+	content, err := llm.CallAPIStream(llm.WithRequestAction(ctx, llm.ChapterWriting), apiCfg, systemPrompt, userPrompt, onChunk)
 	if err != nil {
 		return "", err
 	}
