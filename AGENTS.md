@@ -34,6 +34,18 @@ cd frontend && npm run check # 所有前端回归检查
 
 PR 与 main/v4 推送通过同一检查工作流在 Linux/Windows 原生执行构建、测试及 vet；Linux 额外运行 race 检查。发布复用该工作流，检查成功后才生成发布产物。
 
+### 标准发布流程
+
+用户在 `dev` 分支要求发布某个版本时，按以下流程完成；版本参数使用 `v` 前缀（如 `v4.1.0`）：
+
+1. 确认工作区干净，`git fetch origin` 并让本地 `dev` 跟上 `origin/dev`；确认目标 tag 和 GitHub Release 都不存在。根据最近一个正式 release tag 检查本次变更。
+2. 本流程首次加入或发生变化时，先把本节提交并推送到 `dev`，确保发布 PR 包含最新发布指引；不为未变化的文档创建额外提交。
+3. 创建 `dev` → `main` PR，等待 PR 检查工作流成功；前端或截图变更触发的截图工作流也要完成。通过 PR 合并，不直接推送 `main`。
+4. 合并后获取远端更新，将本地 `main` 快进到 `origin/main`，再将 `dev` 同步到 `origin/main` 并推送 `origin/dev`。若不能快进，保留提交并用普通合并解决，不改写或强推共享分支。
+5. 确认发布提交位于最新 `origin/main` 且目标 tag 仍不存在，在该 main 提交创建并推送 `v<版本>` tag。等待 `Release` 工作流的检查、构建和资产上传全部成功。
+6. 自动化创建 Release 后，检查 tag、发布状态及下载资产；随后用 `gh release edit --notes-file` 更新说明，遵循 [v4.0.1 双语格式](https://github.com/Nigh/show-me-the-story/releases/tag/v4.0.1)：英文摘要、Highlights、Downloads、Full Changelog；分隔线后提供对应的中文「更新内容」「主要更新」「下载版本」和完整变更日志。变更日志范围从前一个正式 tag 到本次 tag。
+7. 最后确认远端 `main`、`dev` 与本地 `main`、`dev` 均同步到发布提交，Release 说明和自动构建资产已就绪。
+
 ## 架构边界
 
 ```text
