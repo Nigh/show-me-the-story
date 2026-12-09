@@ -97,6 +97,14 @@ Windows 可双击可执行文件，或在 PowerShell 中运行：
 
 Windows 若提示未知发布者，请先确认下载来源；确认信任后可通过「更多信息 → 仍要运行」启动。
 
+### Docker Compose 部署
+
+在仓库根目录运行 `docker compose up -d`，打开 `http://localhost:48090`。首次启动会从源码构建镜像。更新源码后运行 `docker compose up -d --build`。
+
+可在 `compose.yaml` 同级的本地 `.env` 文件中填写部署参数。例如用 `STORY_API_BASE_URL`、`STORY_API_MODEL` 和 `STORY_API_KEY` 初始化 API 配置。生成 `api.json` 后可在 Web 界面保存设置。设为 `STORY_API_CONFIG_EDITABLE=false` 可锁定配置。全部参数及挂载示例见 Compose 文件内的注释。[compose.yaml](compose.yaml)
+
+`story-data` 数据卷保存 API 配置、项目和自定义 Skill。若希望直接复制目录迁移，可在首次启动前把挂载替换为 `./data:/data`，也可以按 Compose 示例分别挂载项目和 Skill。请提前建立宿主机目录，并赋予 UID/GID `1000:1000` 写权限。迁移前停止服务，将数据卷或宿主机数据目录的内容、单独挂载的目录、Compose 配置和 `.env` 一并复制到新部署目录。保留 `api.json`、完整项目目录和含 `.registry.json` 的完整 Skill 库。
+
 ## 开发与构建
 
 后端使用 Go 1.25.1 和标准库；前端使用 Vite 5、Svelte 4、Tailwind CSS 4、DaisyUI 5 与 `@xianii/design-system`。前端产物和内置 Skill 嵌入单个二进制。

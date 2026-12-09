@@ -97,6 +97,14 @@ Release builds also write local diagnostics to `app.log` in the data directory s
 
 If Windows reports an unknown publisher, verify the download source. After deciding to trust the executable, use More info → Run anyway.
 
+### Docker Compose
+
+From the repository root, run `docker compose up -d` and open `http://localhost:48090`. Compose builds the image from source on the first run. After updating the source, run `docker compose up -d --build`.
+
+Set deployment variables in a local `.env` file next to `compose.yaml`. For example, set `STORY_API_BASE_URL`, `STORY_API_MODEL`, and `STORY_API_KEY` to initialize API settings. Once `api.json` exists, settings are saved through the Web UI. Set `STORY_API_CONFIG_EDITABLE=false` to make them read-only. The Compose comments list all variables and mount examples. [compose.yaml](compose.yaml)
+
+The `story-data` volume stores API settings, projects and custom Skills. For file-based migration, replace its mount with `./data:/data` before the first start, or use the separate project and Skill mounts in Compose. Create host directories writable by UID/GID `1000:1000`. Stop the service before copying data. Copy the contents of the volume or host data directory, any separately mounted folders, and the Compose settings and `.env` to the new checkout. Keep `api.json`, the project trees and the entire Skill library including `.registry.json` together with the deployment.
+
 ## Development
 
 Go 1.25.1 with the standard library; Vite 5, Svelte 4, Tailwind CSS 4, DaisyUI 5, and `@xianii/design-system`. Frontend assets and built-in skills are embedded in the executable.

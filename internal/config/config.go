@@ -111,7 +111,10 @@ func LoadAPIConfig(path string) (*APIConfig, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			cfg := DefaultAPIConfig()
+			cfg, err := initialAPIConfig()
+			if err != nil {
+				return nil, err
+			}
 			if saveErr := saveAPIConfig(path, cfg); saveErr != nil {
 				return nil, fmt.Errorf("创建默认API配置文件失败: %w", saveErr)
 			}

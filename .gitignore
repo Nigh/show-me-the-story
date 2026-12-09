@@ -13,3 +13,6 @@ app.log.*
 diagnostics.log
 diagnostics.log.*
 graphify-out/
+
+/.env
+/skills/

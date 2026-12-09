@@ -25,8 +25,9 @@ import (
 
 // StartWebServer wires all routes and blocks serving HTTP. staticFiles must
 // be rooted at the built frontend (index.html at its top level).
-func StartWebServer(apiCfg *config.APIConfig, apiCfgPath string, logger *sse.LogBroadcaster, port, progDir, version string, staticFiles fs.FS) {
+func StartWebServer(apiCfg *config.APIConfig, apiCfgPath string, logger *sse.LogBroadcaster, port, progDir, version string, staticFiles fs.FS, apiEditable bool) {
 	h := NewHandlers(apiCfg, apiCfgPath, logger, progDir, version)
+	h.apiConfigEditable = apiEditable
 
 	mux := http.NewServeMux()
 
@@ -196,7 +197,7 @@ func StartWebServer(apiCfg *config.APIConfig, apiCfgPath string, logger *sse.Log
 	fmt.Printf(" [系统] AI 小说写手 Web UI 启动中...\n")
 	fmt.Printf(" [系统] 访问地址: http://localhost%s\n", port)
 	fmt.Printf(" [系统] 程序目录: %s\n", progDir)
-	fmt.Printf(" [系统] 项目目录: %s\n", filepath.Join(progDir, "storys"))
+	fmt.Printf(" [系统] 项目目录: %s\n", h.storysDir())
 
 	go openBrowser(fmt.Sprintf("http://localhost%s", port))
 
@@ -323,6 +324,7 @@ func (h *Handlers) PostProject(w http.ResponseWriter, r *http.Request) {
 	os.MkdirAll(sessionsDir, 0755)
 
 	cfg := config.DefaultConfigForLang(lang)
+	cfg.SkillConfig.EnabledSkills = config.DefaultEnabledSkills()
 	cfg.CreatedWithVersion = h.version
 	if err := config.SaveConfig(filepath.Join(projectDir, "config.json"), cfg); err != nil {
 		h.writeErrorReq(w, r, http.StatusInternalServerError, "init_project_config_failed", err)

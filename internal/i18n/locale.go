@@ -262,6 +262,7 @@ var errorCatalog = map[string]map[string]string{
 		LangZH: "连接超时（15秒）",
 		LangEN: "Connection timed out (15s)",
 	},
+	"api_config_read_only": {LangZH: "此部署的 API 配置为只读。", LangEN: "API settings are read-only for this deployment."},
 	"api_model_budget_invalid": {
 		LangZH: "模型 token 预算无效：输入和输出各至少需要 8192 tokens，另需保留上下文余量。请检查 API 配置。",
 		LangEN: "Invalid model budget: input and output each require at least 8192 tokens, plus context headroom. Check API settings.",

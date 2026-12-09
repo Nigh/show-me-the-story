@@ -7,9 +7,12 @@
 - 单二进制 Go Web 应用，完整应用体积不到 5 MB；Go 后端只使用标准库，前端产物与内置 Skill 通过 `embed.FS` 嵌入。
 - Go `1.25.1`，模块 `showmethestory`；默认端口 `:48090`，可用 `PORT` 覆盖。
 - 前端：Vite 5、Svelte 4、Tailwind CSS 4、DaisyUI 5、`@xianii/design-system`；Playwright 仅使用系统 Google Chrome 生成 README 截图。
-- 当前项目格式固定为 v4；项目默认保存在程序目录的 `storys/<项目名>/`。
+- 当前项目格式固定为 v4；项目默认保存在程序目录的 `storys/<项目名>/`，可用 `STORY_PROJECT_DIR` 指定项目根目录。
 - 项目语言 `zh` / `en` 决定模型提示词、正文和内置 Skill；UI 语言由浏览器独立切换。
 - 默认英文入口为 `README.md`，中文入口为 `README.zh.md`；语言导航保持独立的首行链接列表，便于继续增加语言。详细流程维护于 `docs/guide.zh.md` 与 `docs/guide.en.md`，按创作顺序提供双语步骤与故障排查；许可证为 MIT。
+
+- 根目录 Compose 从源码构建嵌入前端的二进制，默认仅在宿主机回环地址发布端口；非 root 容器在 `/data` 保存持久状态，项目与自定义 Skill 可分别外部挂载。环境变量参数与挂载示例以 `compose.yaml` 注释为准。
+- `STORY_API_*` 的配置默认值仅在首次创建 `api.json` 时使用；`STORY_API_CONFIG_EDITABLE` 每次启动读取，关闭时服务端禁止写入并由 UI 显示只读状态。服务商预算元数据仍由运行时探测。
 
 ## 常用命令
 
@@ -19,6 +22,7 @@ task build:go              # 只构建 Go；要求 frontend/dist 已存在
 task dev                   # 构建并启动后端
 task dev:frontend          # Vite 开发服务器 :5173，代理 /api 到 :48090
 task screenshots           # 用固定离线样例重建 README 截图
+docker compose up -d       # 构建并在后台启动容器
 
 go build ./...
 go test ./...
@@ -153,7 +157,7 @@ main.go
 - 提示词占位符是 `config.RenderPrompt` 的 `{{.Key}}` 字符串替换，不是 `text/template`。
 - 新增 prompt 字段时同步更新 `PromptsConfig`、中英默认模板和 `ApplyDefaults`；新增注入块或 system prompt 必须同时提供中英文。
 - 大纲生成与调整的中英系统提示词明确要求正确转义 JSON 字符串中的双引号、反斜杠和换行；章节 title 仅包含章名，不含章号、章节前缀或外围引号，不依赖用户自定义模板提供这些约束。
-- Skill 包必须包含 schema v1 的 `skill.json` 及其声明的 Markdown 入口（通常为 `SKILL.md`），仅接受安全校验后的 `.md/.txt/.json`；所有 Skill 默认禁用，并按项目语言、`applies_to` 和动作类别过滤。
+- Skill 包必须包含 schema v1 的 `skill.json` 及其声明的 Markdown 入口（通常为 `SKILL.md`），仅接受安全校验后的 `.md/.txt/.json`；Skill 默认禁用；`STORY_DEFAULT_ENABLED_SKILLS` 可按 ID 为普通新建项目初始化启用项，已有、恢复和续写项目沿用持久化开关。自定义库可用 `STORY_SKILL_DIR` 指定。Skill 按项目语言、`applies_to` 和动作类别过滤。
 - 内置 Skill 位于 `internal/story/embeds/skills/`，修改后需要重新编译。
 
 ## 前端约定

@@ -979,6 +979,7 @@ export default {
   'proofread.continueName': '新项目名（不是书名）', 'proofread.createContinuation': '创建续写项目',
   'proofread.continueCreated': '续写项目已创建',
   'config.api.globalHint': '全局连接设置；保存后可用于所有故事项目。',
+  'config.api.readOnly': '此部署的 API 配置为只读。',
   'config.story.pageHint': '大纲生成会参考故事类型、写作风格和视角；书名与章节字数也可在这里设定。',
   'storyData.intro': '集中管理角色 {characters}、世界观 {worldview}、组织 {organizations} 和关系 {relations}。大纲与正文中的建议会先审阅，再写入正式资料。',
   'storyHistory.title': '资料变更历史',
