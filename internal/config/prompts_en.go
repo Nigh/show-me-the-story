@@ -356,15 +356,11 @@ Checklist (objective conflicts only):
 2. Outline assumes a precondition (character state, location, possessed item, knowledge) that contradicts prior text.
 3. Outline schedules an event that has already happened in prior text.
 
-Rules:
-- If no conflict: conflict = false, revised_outline left empty.
-- If there is a conflict: conflict = true, and provide a revised outline for this chapter that keeps its original plot goals, characters, and role in the overall arc — only the minimum changes needed to make it compatible with prior text (e.g. change "first meeting" to "reunion").
-- Do not expand new plot. Do not change the chapter's length tier. When unsure, treat as no conflict.
-
-Return JSON only (no other text):
-{"conflict": false, "issues": [], "revised_outline": ""}
+Report objective conflicts for the author to resolve. When unsure, omit the issue.
+Return JSON only:
+{"conflict": false, "issues": []}
 or
-{"conflict": true, "issues": ["conflict description"], "revised_outline": "revised outline for this chapter"}`,
+{"conflict": true, "issues": ["conflict description"]}`,
 
 	ForeshadowOutlineConsistency: `You are a strict narrative-consistency editor. Check whether the foreshadow plan matches the full chapter outline.
 

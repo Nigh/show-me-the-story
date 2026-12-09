@@ -137,12 +137,15 @@ func EnsureContextBudget(apiCfg *config.APIConfig) {
 // FetchModelContextWindow 从 API 的 /models 端点获取指定模型的上下文窗口大小。
 // 成功返回 context_window > 0，失败返回 0（调用方应使用默认值）。
 func FetchModelContextWindow(apiCfg *config.APIConfig) int {
+	return fetchModelBudget(context.Background(), apiCfg).ContextWindow
+}
+
+func fetchModelBudget(ctx context.Context, apiCfg *config.APIConfig) ModelInfo {
 	if apiCfg == nil || strings.TrimSpace(apiCfg.BaseURL) == "" || strings.TrimSpace(apiCfg.Model) == "" {
-		return 0
+		return ModelInfo{}
 	}
 	modelsURL := resolveAPIBase(apiCfg.BaseURL, apiCfg.URLStrict) + "/models/" + apiCfg.Model
 
-	ctx := context.Background()
 	devlog.RegisterSecret(apiCfg.APIKey)
 	diagnostic := beginRequest(ctx, "GET", modelsURL, apiCfg.Model, false, "operation", "model_context")
 	var requestErr error
@@ -150,7 +153,7 @@ func FetchModelContextWindow(apiCfg *config.APIConfig) int {
 	req, err := http.NewRequestWithContext(ctx, "GET", modelsURL, nil)
 	if err != nil {
 		requestErr = safeFailure("invalid model endpoint", err)
-		return 0
+		return ModelInfo{}
 	}
 	if apiCfg.APIKey != "" {
 		req.Header.Set("Authorization", "Bearer "+apiCfg.APIKey)
@@ -160,28 +163,33 @@ func FetchModelContextWindow(apiCfg *config.APIConfig) int {
 	resp, err := client.Do(req)
 	if err != nil {
 		requestErr = safeFailure("model context request", err)
-		return 0
+		return ModelInfo{}
 	}
 	defer resp.Body.Close()
 	diagnostic.status = resp.StatusCode
 	if resp.StatusCode != 200 {
 		requestErr = readAPIStatusError(resp.StatusCode, resp.Body)
-		return 0
+		return ModelInfo{}
 	}
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		requestErr = safeFailure("read model context", err)
-		return 0
+		return ModelInfo{}
 	}
 
 	var result struct {
-		ContextWindow int `json:"context_window"`
+		ModelInfo
+		ContextLength int `json:"context_length"`
 	}
-	if err := json.Unmarshal(body, &result); err != nil || result.ContextWindow <= 0 {
+	if err := json.Unmarshal(body, &result); err != nil {
 		requestErr = errors.New("invalid model context response")
-		return 0
+		return ModelInfo{}
 	}
-	return result.ContextWindow
+	if result.ContextWindow <= 0 {
+		result.ContextWindow = max(0, result.ContextLength)
+	}
+	result.MaxOutputTokens = max(0, result.MaxOutputTokens)
+	return result.ModelInfo
 }
 
 func ValidateConfig(apiCfg *config.APIConfig) error {
@@ -210,7 +218,7 @@ func IsFatalAPIError(err error) bool {
 	if errors.As(err, &status) {
 		return status.status == 401 || status.status == 403 || status.status == 404
 	}
-	if errors.Is(err, context.Canceled) {
+	if errors.Is(err, context.Canceled) || errors.Is(err, errOutputLoop) || errors.Is(err, ErrModelBudget) {
 		return true
 	}
 	if kind := safeErrorKind(err); kind == "connection refused" || kind == "no such host" {
@@ -247,11 +255,14 @@ func PromptInputBudget(apiCfg *config.APIConfig) int {
 			output = apiCfg.MaxTokens
 		}
 	}
-	margin := max(4096, window/20)
+	margin := contextMargin(window)
 	return max(0, window-output-margin)
 }
 
 func validateContextBudget(apiCfg *config.APIConfig, messages []Message) error {
+	if apiCfg != nil && apiCfg.BudgetInvalid {
+		return ErrModelBudget
+	}
 	prompt := EstimateTokensFromRunes(countMessageRunes(messages))
 	budget := PromptInputBudget(apiCfg)
 	if prompt > budget {
@@ -293,7 +304,15 @@ func CallAPIMessages(ctx context.Context, apiCfg *config.APIConfig, messages []M
 }
 
 // CallAPIMessagesSync 同步 HTTP 调用（仅作流式失败时的回退）。
-func CallAPIMessagesSync(ctx context.Context, apiCfg *config.APIConfig, messages []Message) (result CompletionResult, err error) {
+func CallAPIMessagesSync(ctx context.Context, apiCfg *config.APIConfig, messages []Message) (CompletionResult, error) {
+	result, err := callAPIMessagesSync(ctx, apiCfg, messages)
+	if errors.Is(err, errOutputLoop) && ctx.Err() == nil {
+		return callAPIMessagesSync(ctx, apiCfg, messages)
+	}
+	return result, err
+}
+
+func callAPIMessagesSync(ctx context.Context, apiCfg *config.APIConfig, messages []Message) (result CompletionResult, err error) {
 	if err := validateContextBudget(apiCfg, messages); err != nil {
 		return CompletionResult{}, err
 	}
@@ -370,6 +389,9 @@ func CallAPIMessagesSync(ctx context.Context, apiCfg *config.APIConfig, messages
 			} else {
 				tracker.finishCall(0, 0, false, messages, content)
 			}
+		}
+		if new(outputLoopDetector).append(content) {
+			return CompletionResult{}, errOutputLoop
 		}
 		return CompletionResult{Content: content, FinishReason: chatResp.Choices[0].FinishReason}, nil
 	}
@@ -460,7 +482,22 @@ func CallAPIStream(ctx context.Context, apiCfg *config.APIConfig, system, user s
 }
 
 // CallAPIStreamMessages 以完整的多轮消息数组调用 API（流式）。
-func CallAPIStreamMessages(ctx context.Context, apiCfg *config.APIConfig, messages []Message, onChunk func(string)) (result CompletionResult, err error) {
+// An empty chunk tells the consumer to discard the current preview.
+func CallAPIStreamMessages(ctx context.Context, apiCfg *config.APIConfig, messages []Message, onChunk func(string)) (CompletionResult, error) {
+	result, err := callAPIStreamMessages(ctx, apiCfg, messages, onChunk)
+	if errors.Is(err, errOutputLoop) && ctx.Err() == nil {
+		if onChunk != nil {
+			onChunk("")
+		}
+		result, err = callAPIStreamMessages(ctx, apiCfg, messages, onChunk)
+		if errors.Is(err, errOutputLoop) && onChunk != nil {
+			onChunk("")
+		}
+	}
+	return result, err
+}
+
+func callAPIStreamMessages(ctx context.Context, apiCfg *config.APIConfig, messages []Message, onChunk func(string)) (result CompletionResult, err error) {
 	if err := validateContextBudget(apiCfg, messages); err != nil {
 		return CompletionResult{}, err
 	}
@@ -522,6 +559,8 @@ func CallAPIStreamMessages(ctx context.Context, apiCfg *config.APIConfig, messag
 	}
 
 	var fullContent strings.Builder
+	var loop outputLoopDetector
+	loopDetected := false
 	reader := bufio.NewReader(resp.Body)
 	var streamUsage *tokenUsage
 	var finishReason string
@@ -570,6 +609,9 @@ func CallAPIStreamMessages(ctx context.Context, apiCfg *config.APIConfig, messag
 						tracker.SetPhase("receiving", 0)
 					}
 				}
+				if loopDetected = loop.append(chunk); loopDetected {
+					break
+				}
 				if onChunk != nil {
 					onChunk(chunk)
 				}
@@ -584,6 +626,9 @@ func CallAPIStreamMessages(ctx context.Context, apiCfg *config.APIConfig, messag
 		} else {
 			tracker.finishCall(0, 0, false, messages, content)
 		}
+	}
+	if loopDetected {
+		return CompletionResult{}, errOutputLoop
 	}
 	completion := CompletionResult{Content: content, FinishReason: finishReason}
 	if ctx.Err() != nil {

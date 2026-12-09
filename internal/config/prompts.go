@@ -366,15 +366,11 @@ var DefaultPromptsZH = PromptsConfig{
 2. 大纲假设的前置条件（人物状态、所在地点、持有物品、信息知晓情况）是否与前文实际情况一致
 3. 大纲安排的事件是否在前文已经发生过
 
-处理规则：
-- 没有冲突时，conflict 为 false，revised_outline 留空
-- 有冲突时，conflict 为 true，并给出修订后的本章大纲：保持本章原有的情节目标、出场人物和在全书中的作用，只做使其与已发生剧情兼容的最小修改（例如把"初次见面"改为"再次相遇"）
-- 不要扩写新剧情，不要改变本章篇幅定位，拿不准是否冲突时一律视为不冲突
-
-请以JSON格式返回（不要输出任何其他文字）：
-{"conflict": false, "issues": [], "revised_outline": ""}
+只报告明确冲突，交由作者处理。拿不准时不报告。
+只返回 JSON：
+{"conflict": false, "issues": []}
 或
-{"conflict": true, "issues": ["冲突描述"], "revised_outline": "修订后的本章大纲"}`,
+{"conflict": true, "issues": ["冲突描述"]}`,
 
 	ForeshadowOutlineConsistency: `你是一位严谨的小说叙事一致性编辑。请检查伏笔计划与完整章节大纲是否一致。
 

@@ -375,7 +375,10 @@ func (h *Handlers) PutAPIConfig(w http.ResponseWriter, r *http.Request) {
 	if newCfg.HTTPTimeoutSeconds <= 0 {
 		newCfg.HTTPTimeoutSeconds = config.DefaultHTTPTimeoutSeconds
 	}
-	llm.EnsureContextBudget(&newCfg)
+	if err := llm.ResolveModelBudget(r.Context(), &newCfg); err != nil {
+		h.writeErrorReq(w, r, http.StatusBadRequest, "api_model_budget_invalid")
+		return
+	}
 
 	data, err := json.MarshalIndent(newCfg, "", "  ")
 	if err != nil {
@@ -429,6 +432,10 @@ func (h *Handlers) PostAPITest(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 
+	if err := llm.ResolveModelBudget(ctx, &testCfg); err != nil {
+		h.writeErrorReq(w, r, http.StatusBadRequest, "api_model_budget_invalid")
+		return
+	}
 	resp, err := llm.CallAPIMessages(ctx, &testCfg, []llm.Message{
 		{Role: "user", Content: "Hi"},
 	})
@@ -1417,6 +1424,27 @@ func (h *Handlers) DeleteOutline(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handlers) PutChapterOutline(w http.ResponseWriter, r *http.Request) {
+	if !h.ensureProject(w, r) {
+		return
+	}
+	var body struct {
+		Revision string                     `json:"revision"`
+		Edits    []story.ChapterOutlineEdit `json:"edits"`
+		story.ChapterOutlineEdit
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<20)).Decode(&body); err != nil {
+		h.writeErrorReq(w, r, http.StatusBadRequest, "invalid_json", err)
+		return
+	}
+	if raw := r.PathValue("num"); raw != "" {
+		num, err := strconv.Atoi(raw)
+		if err != nil || num <= 0 {
+			h.writeErrorReq(w, r, http.StatusBadRequest, "invalid_chapter_num")
+			return
+		}
+		body.ChapterOutlineEdit.Num = num
+		body.Edits = []story.ChapterOutlineEdit{body.ChapterOutlineEdit}
+	}
 	if !h.tryStartTask() {
 		h.writeErrorReq(w, r, http.StatusConflict, "task_running_wait")
 		return
@@ -1427,83 +1455,98 @@ func (h *Handlers) PutChapterOutline(w http.ResponseWriter, r *http.Request) {
 			h.endTask()
 		}
 	}()
-
-	numStr := r.PathValue("num")
-	var num int
-	if _, err := fmt.Sscanf(numStr, "%d", &num); err != nil {
-		h.writeErrorReq(w, r, http.StatusBadRequest, "invalid_chapter_num")
+	revision := story.OutlineEditRevision(h.state)
+	if (body.Revision == "" && r.PathValue("num") == "") || (body.Revision != "" && body.Revision != revision) {
+		h.writeErrorReq(w, r, http.StatusConflict, "outline_edit_stale")
 		return
 	}
-
-	var body struct {
-		Title      string                           `json:"title"`
-		Outline    string                           `json:"outline"`
-		Characters *[]story.OutlineChapterCharacter `json:"characters"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		h.writeErrorReq(w, r, http.StatusBadRequest, "invalid_json", err.Error())
+	next, err := story.PrepareOutlineEdits(h.state, body.Edits)
+	if err != nil {
+		h.writeErrorReq(w, r, http.StatusBadRequest, "invalid_json", err)
 		return
 	}
-
-	before := append([]story.ChapterState(nil), h.state.Chapters...)
-	if err := story.EditChapterOutline(h.state, num, body.Title, body.Outline, body.Characters); err != nil {
-		h.writeErrorReq(w, r, http.StatusBadRequest, "invalid_json", err.Error())
+	h.logger.TaskStart("outline_revision")
+	success := false
+	defer func() {
+		if !background {
+			h.logger.TaskEnd("outline_revision", success)
+		}
+	}()
+	ctx, cancel := context.WithCancel(h.taskCtx)
+	defer cancel()
+	stop := context.AfterFunc(r.Context(), cancel)
+	defer stop()
+	checkCtx := h.activateSkills(ctx, story.SkillScopeOutlineGenerate, true)
+	conflicts, err := story.CheckOutlineEdits(checkCtx, h.apiCfg, h.cfg, next)
+	if err != nil || ctx.Err() != nil {
+		if err == nil {
+			err = ctx.Err()
+		}
+		h.writeErrorReq(w, r, http.StatusBadGateway, "outline_edit_check_failed", err)
 		return
 	}
-
-	if err := story.SaveProgress(h.progressPath, h.state); err != nil {
-		h.state.Chapters = before
+	if len(conflicts) > 0 {
+		h.writeJSON(w, http.StatusOK, map[string]any{"saved": false, "conflicts": conflicts})
+		return
+	}
+	if revision != story.OutlineEditRevision(h.state) {
+		h.writeErrorReq(w, r, http.StatusConflict, "outline_edit_stale")
+		return
+	}
+	if err := story.SaveProgress(h.progressPath, next); err != nil {
 		h.writeErrorReq(w, r, http.StatusInternalServerError, "save_progress_failed", err)
 		return
 	}
-	h.logger.SuccessKey("log.chapter_outline_updated", num)
-	h.writeJSON(w, http.StatusOK, story.ProgressView(h.state))
-	batchID := 0
+	*h.state = *next
+	success = true
+	edited := make(map[int]bool, len(body.Edits))
+	for _, edit := range body.Edits {
+		edited[edit.Num] = true
+		h.logger.SuccessKey("log.chapter_outline_updated", edit.Num)
+	}
+	var batchIDs []int
 	for _, batch := range h.state.OutlineBatches {
-		if num >= batch.StartCh && num <= batch.EndCh {
-			batchID = batch.ID
-			break
+		for _, edit := range body.Edits {
+			if edit.Num >= batch.StartCh && edit.Num <= batch.EndCh {
+				batchIDs = append(batchIDs, batch.ID)
+				break
+			}
 		}
 	}
-	needsSourceSync := false
 	for _, change := range h.settings.StoryChanges {
-		if change.SourceKind == "outline" && change.Source.Chapter == num {
-			needsSourceSync = true
+		if change.SourceKind == "outline" && edited[change.Source.Chapter] {
+			h.forceKnowledgeSync = true
 			break
 		}
 	}
-	if len(h.state.Foreshadows) == 0 && batchID == 0 && !needsSourceSync {
+	if r.PathValue("num") != "" {
+		h.writeJSON(w, http.StatusOK, story.ProgressView(h.state))
+	} else {
+		h.writeJSON(w, http.StatusOK, map[string]any{"saved": true, "progress": story.ProgressView(h.state)})
+	}
+	if len(h.state.Foreshadows) == 0 && len(batchIDs) == 0 {
+		h.broadcastProgress()
 		return
 	}
-	h.forceKnowledgeSync = needsSourceSync
 	background = true
 	go func() {
 		defer h.endTask()
-		success := true
-		if len(h.state.Foreshadows) > 0 || batchID > 0 {
-			h.logger.TaskStart("outline_revision")
-		}
+		ok := true
 		ctx := h.activateSkills(h.taskCtx, story.SkillScopeOutlineGenerate, true)
 		if len(h.state.Foreshadows) > 0 {
 			h.logger.TaskStart("foreshadow_outline_check")
 			foreshadowCtx := h.activateSkills(ctx, story.SkillScopeForeshadowPlan, true)
 			err := story.RunForeshadowOutlineCheckAndSave(foreshadowCtx, h.apiCfg, h.cfg, h.state, h.progressPath, h.logger)
 			h.logger.TaskEnd("foreshadow_outline_check", err == nil)
-			if err != nil {
-				success = false
-			}
+			ok = err == nil
 		}
-		if batchID > 0 {
+		for _, id := range batchIDs {
 			h.logger.TaskStart("outline_entity_suggestions")
-			err := story.RunOutlineEntitySuggestionCheck(ctx, h.apiCfg, h.cfg, h.state, h.settings, batchID, h.progressPath, h.logger)
+			err := story.RunOutlineEntitySuggestionCheck(ctx, h.apiCfg, h.cfg, h.state, h.settings, id, h.progressPath, h.logger)
 			h.logger.TaskEnd("outline_entity_suggestions", err == nil)
-			if err != nil {
-				success = false
-			}
+			ok = ok && err == nil
 		}
-		if len(h.state.Foreshadows) > 0 || batchID > 0 {
-			h.logger.TaskEnd("outline_revision", success)
-		}
+		h.logger.TaskEnd("outline_revision", ok)
 		h.broadcastProgress()
 	}()
 }

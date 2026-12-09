@@ -3,6 +3,7 @@ package story
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -587,7 +588,11 @@ func TestGenerateChapterReviewAfterMemorySync(t *testing.T) {
 			cfg.Prompts.ChapterSummary = "TEST_SUMMARY"
 			cfg.Prompts.FactCheck = "TEST_FACT_CHECK"
 			cfg.Prompts.MemoryUpdate = "TEST_MEMORY"
-			content := strings.Repeat("Alice walked home. ", 350)
+			var prose strings.Builder
+			for i := range 250 {
+				fmt.Fprintf(&prose, "Alice passed house %d. ", i)
+			}
+			content := prose.String()
 			memoryCalls := 0
 			api := batchAPI(t, func(prompt string) string {
 				switch {

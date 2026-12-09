@@ -83,6 +83,10 @@ func RunAgentLoop(goCtx context.Context, ctx *AgentContext, userMessage string, 
 
 		fullResp := ""
 		finishReason, err := callAgentAPI(goCtx, ctx.APICfg, messages, func(chunk string) {
+			if chunk == "" {
+				fullResp = ""
+				return
+			}
 			fullResp += chunk
 		})
 		if err != nil {
@@ -402,7 +406,7 @@ func callAgentAPI(ctx context.Context, apiCfg *config.APIConfig, messages []llm.
 	if err == nil {
 		return result.FinishReason, nil
 	}
-	if ctx.Err() != nil || result.Content != "" {
+	if ctx.Err() != nil || result.Content != "" || llm.IsFatalAPIError(err) {
 		return "", err
 	}
 	syncResult, err2 := llm.CallAPIMessagesSync(ctx, &agentCfg, messages)
