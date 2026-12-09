@@ -377,6 +377,10 @@ var messageCatalog = map[string]map[string]string{
 		LangZH: "第 %d 章创作完成！",
 		LangEN: "Chapter %d writing complete!",
 	},
+	"log.outline_edit_required": {
+		LangZH: "第 %d 章章纲存在冲突，请在大纲页批量编辑并核查后保存。",
+		LangEN: "Chapter %d has an outline conflict. Edit it on the Outline page and check it before saving.",
+	},
 	"log.outline_conflict": {
 		LangZH: "第 %d 章大纲与当前剧情冲突: %s",
 		LangEN: "Chapter %d outline conflicts with story: %s",

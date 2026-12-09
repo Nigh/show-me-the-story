@@ -105,6 +105,7 @@ type MemoryEntry struct {
 }
 
 type Progress struct {
+	OutlineEditVersion          string                    `json:"outline_edit_version,omitempty"`
 	NextMemoryID                int                       `json:"next_memory_id,omitempty"`
 	OutlineBatches              []OutlineBatch            `json:"outline_batches,omitempty"`
 	Phase                       string                    `json:"phase"`

@@ -57,7 +57,7 @@ The [first-story walkthrough](docs/guide.en.md#first-story) explains the input, 
 ## Features
 
 - Multiple projects; Chinese and English writing with independently switchable UI language. Browser and empty chat titles follow the UI language; cached status translations have [known limitations](docs/guide.en.md#setup).
-- Batch outlines, long-term direction, ending intent, and planning reviews.
+- Batch outlines, long-term direction, ending intent, and planning reviews. Edit multiple unwritten chapter outlines and resolve reported conflicts before saving.
 - Separate story setup and global API settings; one Story Details page for characters, worldview, organizations, relations, and story knowledge.
 - Chapter drafting, review, paragraph editing, targeted revision, and optional auto-confirm.
 - Extracted facts with source references, setting-change proposals, and foreshadow tracking.

@@ -21,7 +21,11 @@ func TestForeshadowChecksReserveTaskAndCanBeCancelled(t *testing.T) {
 			t.Run(action+"/"+outcome, func(t *testing.T) {
 				started, release := make(chan struct{}, 1), make(chan struct{})
 				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					io.Copy(io.Discard, r.Body)
+					body, _ := io.ReadAll(r.Body)
+					if strings.Contains(string(body), "核查提供的章纲") || strings.Contains(string(body), "Check the supplied chapter outlines") {
+						fmt.Fprint(w, `data: {"choices":[{"delta":{"content":"{\"conflicts\":[]}"},"finish_reason":"stop"}]}`+"\n\ndata: [DONE]\n")
+						return
+					}
 					started <- struct{}{}
 					select {
 					case <-release:
@@ -45,6 +49,7 @@ func TestForeshadowChecksReserveTaskAndCanBeCancelled(t *testing.T) {
 					}
 				}()
 				h := NewHandlers(&config.APIConfig{BaseURL: server.URL, APIKey: "test", Model: "test"}, "", sse.NewLogBroadcaster(), t.TempDir(), "test")
+				h.projectName = "test"
 				h.progressPath = filepath.Join(h.progDir, "progress.json")
 				h.state.Chapters = []story.ChapterState{{Num: 1, Title: "old", Outline: "plot", Status: story.StatusPending}}
 				h.state.Foreshadows = []story.Foreshadow{{ID: 1, Name: "clue", Status: story.ForeshadowPlanted}}
@@ -120,13 +125,18 @@ func TestAutomaticForeshadowCheckEarlyReturnsReleaseTask(t *testing.T) {
 	for _, action := range []string{"edit outline", "confirm foreshadows"} {
 		for _, failure := range []string{"bad request", "save failure", "no foreshadows"} {
 			t.Run(action+"/"+failure, func(t *testing.T) {
-				h := NewHandlers(&config.APIConfig{}, "", sse.NewLogBroadcaster(), t.TempDir(), "test")
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					fmt.Fprint(w, `data: {"choices":[{"delta":{"content":"{\"conflicts\":[]}"},"finish_reason":"stop"}]}`+"\n\ndata: [DONE]\n")
+				}))
+				defer server.Close()
+				h := NewHandlers(&config.APIConfig{BaseURL: server.URL}, "", sse.NewLogBroadcaster(), t.TempDir(), "test")
+				h.projectName = "test"
 				h.progressPath = filepath.Join(h.progDir, "progress.json")
 				h.state.Chapters = []story.ChapterState{{Num: 1, Title: "old", Status: story.StatusPending}}
 				if failure == "save failure" {
 					h.progressPath = t.TempDir()
 				}
-				body := `{"title":"new","foreshadows":[]}`
+				body := `{"title":"new","outline":"new plot","foreshadows":[]}`
 				if failure == "bad request" {
 					body = `{`
 				}

@@ -52,6 +52,8 @@ Open **API Settings** at the bottom of the sidebar and enter these fields. The p
 | Context budget | The actual model window; a larger number does not increase the model’s capacity |
 | Timeout | Allow enough time for long chapter generation |
 
+API settings set the context window and output limit automatically when the provider reports them. You can switch either field to manual within its allowed range. Input and output each need at least 8192 tokens, plus context headroom. Writing remains available when the input budget is small.
+
 A bare domain normally receives `/v1/chat/completions`; an existing path generally receives `/chat/completions`. A complete endpoint can be used directly. Connection testing uses a short request. Passing it does not verify long-output limits, context capacity, or a suitable timeout. Save the configuration after testing.
 
 API configuration is shared across projects. Changing it affects future calls in every project. Drafting, checks, summaries, revisions, planning, and assistant operations can incur charges. Generating one chapter usually involves several requests. It is separate from each project’s Story setup.
@@ -139,13 +141,13 @@ Chapters generally move through pending → writing → review → accepted. Tex
 | Improve phrasing and voice | Enable an applicable polishing skill and use polishing |
 | Clean up language after completion | Final proofreading |
 
-An ordinary revision of the current review chapter may also revise subsequent outlines. Targeted revisions of other chapters focus on that chapter. The new revision using selected settings always targets the selected chapter, without automatically rewriting other outlines or prose.
+Revising the current chapter checks later unwritten outlines for conflicts and reports them. A conflict detected before writing pauses generation. Use the Outline page to edit several unwritten chapters, then check and save the drafts together. If a conflict is reported, fix the drafts and check again, or discard all edits. Targeted revisions of other chapters and revisions using selected settings focus on the selected chapter.
 
 Use specific feedback:
 
 > Preserve the discovery of the key. Replace the guard’s voluntary confession with the heroine’s deduction from the duty roster. Keep third-person limited and introduce no new characters.
 
-Select text and use the quote-to-feedback action to insert lines beginning with `> `. This prioritizes revision of the quoted paragraphs. If exact matching fails or the returned paragraph count does not match, the system may fall back to a whole-chapter revision. Avoid restricting feedback to quoted paragraphs when errors occur throughout the chapter.
+To quote a passage, paste it into the revision feedback and start the quoted line with `> `. This prioritizes revision of the quoted paragraphs. If exact matching fails or the returned paragraph count does not match, the system may fall back to a whole-chapter revision. Avoid restricting feedback to quoted paragraphs when errors occur throughout the chapter.
 
 Paragraph tools appear after selecting a paragraph. Changes affecting linked facts require confirmation. If the content version is stale, reload or reselect the chapter, read the new version, and submit again. Confirmation does not revise other chapters automatically.
 

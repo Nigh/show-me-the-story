@@ -139,29 +139,26 @@ func GenerateChapterAction(ctx context.Context, apiCfg *config.APIConfig, cfg *c
 		return fmt.Errorf("第 %d 章已确认，请确认当前章节或重置进度", ch.Num)
 	}
 
-	ch.Status = StatusWriting
-	if err := SaveProgress(progressPath, state); err != nil {
-		return err
-	}
-
-	logger.InfoKey("log.chapter_start", ch.Num, ch.Title)
-
-	// 写前检查：本章大纲若已与实际写出的剧情冲突（如大纲安排初遇但前文已认识），
-	// 先最小化修订大纲再动笔，避免按过时大纲写出矛盾内容。
+	// Check before marking the chapter as started so the author can still edit its outline.
 	if i > 0 {
 		logger.StepInfo(1, 6, "正在检查本章大纲与当前剧情的一致性...")
-		revised, err := checkOutlineConsistency(ctx, apiCfg, cfg, state, i, logger)
+		conflict, err := checkOutlineConsistency(ctx, apiCfg, cfg, state, i, logger)
 		if err != nil {
 			logger.WarnKey("log.outline_check_failed", err)
-		} else if revised {
-			if err := SaveProgress(progressPath, state); err != nil {
-				return err
-			}
-			logger.InfoKey("log.outline_auto_revised")
+		} else if conflict {
+			return fmt.Errorf("%s", i18n.T(cfg.Language, "log.outline_edit_required", ch.Num))
 		} else {
 			logger.InfoKey("log.outline_consistent")
 		}
 	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	ch.Status = StatusWriting
+	if err := SaveProgress(progressPath, state); err != nil {
+		return err
+	}
+	logger.InfoKey("log.chapter_start", ch.Num, ch.Title)
 
 	if len(state.Foreshadows) > 0 {
 		RunForeshadowOutlineCheckAndSave(ctx, apiCfg, cfg, state, progressPath, logger)
@@ -306,8 +303,8 @@ func parseFactCheckResult(raw string) (failed bool, issues string) {
 
 // checkOutlineConsistency 写前大纲一致性检查：对照前情提要与上一章结尾，
 // 检查本章大纲是否已与实际剧情冲突（如安排初遇但前文已认识）。
-// 冲突时用 AI 给出的最小化修订替换本章大纲（仅当前章），返回是否发生了修订。
-func checkOutlineConsistency(ctx context.Context, apiCfg *config.APIConfig, cfg *config.Config, state *Progress, idx int, logger *sse.LogBroadcaster) (bool, error) {
+// 冲突只报告，不修改章纲。
+func checkOutlineConsistency(ctx context.Context, apiCfg *config.APIConfig, cfg *config.Config, state *Progress, idx int, logger *sse.LogBroadcaster, revisedSummary ...string) (bool, error) {
 	ch := &state.Chapters[idx]
 	if strings.TrimSpace(ch.Outline) == "" {
 		return false, nil
@@ -332,6 +329,13 @@ func checkOutlineConsistency(ctx context.Context, apiCfg *config.APIConfig, cfg 
 		"HistorySummary": buildHistorySummaryForLang(state, idx, lang),
 		"PreviousEnding": prevEnding,
 	})
+	if len(revisedSummary) > 0 {
+		label := "Most recently revised chapter summary"
+		if i18n.NormalizeLanguage(lang) == i18n.LangZH {
+			label = "最近修订的章节摘要"
+		}
+		userPrompt += "\n" + label + ": " + revisedSummary[0]
+	}
 	systemPrompt := i18n.SystemPromptFor(lang, "outline_editor_brief_json")
 
 	rawResp := llm.CallAPIWithRetryLog(ctx, apiCfg, systemPrompt, userPrompt, logger)
@@ -340,9 +344,8 @@ func checkOutlineConsistency(ctx context.Context, apiCfg *config.APIConfig, cfg 
 	}
 
 	var resp struct {
-		Conflict       bool     `json:"conflict"`
-		Issues         []string `json:"issues"`
-		RevisedOutline string   `json:"revised_outline"`
+		Conflict *bool    `json:"conflict"`
+		Issues   []string `json:"issues"`
 	}
 	jsonStr := llm.ExtractJSON(cleanJSONResponse(rawResp))
 	if jsonStr == "" {
@@ -352,17 +355,19 @@ func checkOutlineConsistency(ctx context.Context, apiCfg *config.APIConfig, cfg 
 		return false, fmt.Errorf("解析检查结果JSON失败: %w", err)
 	}
 
-	if !resp.Conflict || strings.TrimSpace(resp.RevisedOutline) == "" {
+	if resp.Conflict == nil {
+		return false, fmt.Errorf("invalid outline consistency response")
+	}
+	if !*resp.Conflict {
 		return false, nil
 	}
 
 	logger.WarnKey("log.outline_conflict", ch.Num, strings.Join(resp.Issues, "；"))
-	ch.Outline = strings.TrimSpace(resp.RevisedOutline)
 	return true, nil
 }
 
 // ReviseChapterAction 修订"当前章节"（写作流程中处于 review/writing 状态的章节）。
-// 使用最小化修订提示词（提供原文），并在必要时同步修订后续 pending 章节大纲。
+// 使用最小化修订提示词（提供原文），并检查后续待写章纲是否受影响。
 func ReviseChapterAction(ctx context.Context, apiCfg *config.APIConfig, cfg *config.Config, state *Progress, progressPath, feedback string, settings *ProjectSettings, logger *sse.LogBroadcaster) error {
 	if err := llm.ValidateConfig(apiCfg); err != nil {
 		return err
@@ -402,8 +407,8 @@ func ReviseChapterAction(ctx context.Context, apiCfg *config.APIConfig, cfg *con
 	SaveChapterMarkdown(filepath.Dir(progressPath), *ch, state.Title)
 
 	if chapterIdx+1 < len(state.Chapters) {
-		logger.StepInfo(3, 3, "正在修订后续章节大纲...")
-		if err := reviseSubsequentOutlines(ctx, apiCfg, cfg, state, chapterIdx, feedback); err != nil {
+		logger.StepInfo(3, 3, "正在检查后续章节大纲...")
+		if err := reportSubsequentOutlineConflicts(ctx, apiCfg, cfg, state, chapterIdx, logger); err != nil {
 			logger.WarnKey("log.subsequent_outline_failed", err)
 		} else {
 			logger.InfoKey("log.subsequent_outline_done")
@@ -580,6 +585,10 @@ func generateChapterContentStream(ctx context.Context, apiCfg *config.APIConfig,
 	}
 
 	onChunk := func(chunk string) {
+		if chunk == "" {
+			logger.StreamStart(idx)
+			return
+		}
 		logger.ContentChunk(idx, chunk)
 	}
 
@@ -888,6 +897,10 @@ func reviseChapterContentStream(ctx context.Context, apiCfg *config.APIConfig, c
 	systemPrompt += i18n.SystemPromptFor(lang, "chapter_revision_suffix")
 
 	onChunk := func(chunk string) {
+		if chunk == "" {
+			logger.StreamStart(chapterIdx)
+			return
+		}
 		logger.ContentChunk(chapterIdx, chunk)
 	}
 
@@ -899,66 +912,19 @@ func reviseChapterContentStream(ctx context.Context, apiCfg *config.APIConfig, c
 	return stripChapterMetaProse(content, lang), nil
 }
 
-func reviseSubsequentOutlines(ctx context.Context, apiCfg *config.APIConfig, cfg *config.Config, state *Progress, currentIdx int, userFeedback string) error {
-	lang := cfg.Language
-	en := i18n.NormalizeLanguage(lang) == i18n.LangEN
-
-	subsequentChapters := ""
+func reportSubsequentOutlineConflicts(ctx context.Context, api *config.APIConfig, cfg *config.Config, state *Progress, currentIdx int, logger *sse.LogBroadcaster) error {
 	for i := currentIdx + 1; i < len(state.Chapters); i++ {
-		ch := state.Chapters[i]
-		if ch.Status != StatusAccepted {
-			subsequentChapters += formatChapterLine(ch.Num, ch.Title, ch.Outline, lang)
+		if state.Chapters[i].Status != StatusPending {
+			continue
+		}
+		conflict, err := checkOutlineConsistency(ctx, api, cfg, state, i, logger, state.Chapters[currentIdx].Summary)
+		if err != nil {
+			return err
+		}
+		if conflict {
+			logger.WarnKey("log.outline_edit_required", state.Chapters[i].Num)
 		}
 	}
-	if subsequentChapters == "" {
-		return nil
-	}
-
-	lockedChapters := ""
-	for i := 0; i <= currentIdx; i++ {
-		ch := state.Chapters[i]
-		if en {
-			lockedChapters += fmt.Sprintf("Chapter %d \"%s\" (summary): %s\n", ch.Num, ch.Title, ch.Summary)
-		} else {
-			lockedChapters += fmt.Sprintf("第%d章《%s》（摘要）: %s\n", ch.Num, ch.Title, ch.Summary)
-		}
-	}
-
-	var feedbackWrap string
-	if en {
-		feedbackWrap = fmt.Sprintf("The user gave revision feedback on chapter %d: %s\nOnly adjust later chapter outlines if this feedback affects downstream plot. If it is just wording detail, return the outlines verbatim.", state.Chapters[currentIdx].Num, userFeedback)
-	} else {
-		feedbackWrap = fmt.Sprintf("用户对第%d章提出了修改意见：%s\n请仅在该意见影响后续剧情时调整后续章节大纲；若意见只是文字细节修改，请原样返回大纲。", state.Chapters[currentIdx].Num, userFeedback)
-	}
-
-	userPrompt := config.RenderPrompt(cfg.Prompts.OutlineRevision, map[string]string{
-		"CurrentOutline": subsequentChapters,
-		"UserFeedback":   feedbackWrap,
-		"LockedChapters": lockedChapters,
-	})
-
-	systemPrompt := i18n.SystemPromptFor(lang, "outline_editor_locked_json")
-
-	rawResp := llm.CallAPIWithRetry(ctx, apiCfg, systemPrompt, userPrompt)
-	if rawResp == "" {
-		return fmt.Errorf("API 调用失败或被取消")
-	}
-	rawResp = cleanJSONResponse(rawResp)
-
-	var resp OutlineResponse
-	if err := json.Unmarshal([]byte(rawResp), &resp); err != nil {
-		return fmt.Errorf("解析修订大纲JSON失败: %w", err)
-	}
-
-	for _, newCh := range resp.Chapters {
-		for i, existingCh := range state.Chapters {
-			if existingCh.Num == newCh.Num && existingCh.Status != StatusAccepted {
-				state.Chapters[i].Title = newCh.Title
-				state.Chapters[i].Outline = newCh.Outline
-			}
-		}
-	}
-
 	return nil
 }
 
@@ -1129,6 +1095,10 @@ func PolishChapterAction(ctx context.Context, apiCfg *config.APIConfig, cfg *con
 	userPrompt += factProtection(state, ch.Num, cfg.Language)
 
 	onChunk := func(chunk string) {
+		if chunk == "" {
+			logger.StreamStart(chapterIdx)
+			return
+		}
 		logger.ContentChunk(chapterIdx, chunk)
 	}
 

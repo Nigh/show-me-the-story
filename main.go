@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"embed"
 	"fmt"
 	"io/fs"
@@ -72,7 +73,7 @@ func main() {
 		devlog.Close()
 		os.Exit(1)
 	}
-	llm.EnsureContextBudget(apiCfg)
+	_ = llm.ResolveModelBudget(context.Background(), apiCfg)
 
 	if apiCfg.BaseURL == "" || apiCfg.Model == "" {
 		fmt.Println(" [系统] 检测到空白API配置，已自动生成 api.json")

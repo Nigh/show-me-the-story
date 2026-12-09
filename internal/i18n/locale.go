@@ -262,6 +262,18 @@ var errorCatalog = map[string]map[string]string{
 		LangZH: "连接超时（15秒）",
 		LangEN: "Connection timed out (15s)",
 	},
+	"api_model_budget_invalid": {
+		LangZH: "模型 token 预算无效：输入和输出各至少需要 8192 tokens，另需保留上下文余量。请检查 API 配置。",
+		LangEN: "Invalid model budget: input and output each require at least 8192 tokens, plus context headroom. Check API settings.",
+	},
+	"outline_edit_stale": {
+		LangZH: "大纲已更新。请核对当前大纲，再重新编辑。",
+		LangEN: "The outline has changed. Review the current outline and start a new edit.",
+	},
+	"outline_edit_check_failed": {
+		LangZH: "大纲校验未完成，草稿未保存：%s",
+		LangEN: "Outline review did not complete. Draft not saved: %s",
+	},
 	"api_test_failed": {
 		LangZH: "测试失败: %s",
 		LangEN: "Test failed: %s",

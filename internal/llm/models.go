@@ -15,8 +15,9 @@ import (
 )
 
 type ModelInfo struct {
-	ID            string `json:"id"`
-	ContextWindow int    `json:"context_window,omitempty"`
+	ID              string `json:"id"`
+	ContextWindow   int    `json:"context_window,omitempty"`
+	MaxOutputTokens int    `json:"max_output_tokens,omitempty"`
 }
 
 // FetchModels uses the same base URL and credentials as chat; model metadata is optional.
@@ -55,9 +56,10 @@ func FetchModels(ctx context.Context, cfg *config.APIConfig) (models []ModelInfo
 	}
 	var result struct {
 		Data []struct {
-			ID            string `json:"id"`
-			ContextWindow int    `json:"context_window"`
-			ContextLength int    `json:"context_length"`
+			ID              string `json:"id"`
+			ContextWindow   int    `json:"context_window"`
+			ContextLength   int    `json:"context_length"`
+			MaxOutputTokens int    `json:"max_output_tokens"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(body, &result); err != nil {
@@ -78,7 +80,7 @@ func FetchModels(ctx context.Context, cfg *config.APIConfig) (models []ModelInfo
 		if window <= 0 {
 			window = max(0, item.ContextLength)
 		}
-		models = append(models, ModelInfo{ID: id, ContextWindow: window})
+		models = append(models, ModelInfo{ID: id, ContextWindow: window, MaxOutputTokens: max(0, item.MaxOutputTokens)})
 	}
 	sort.Slice(models, func(i, j int) bool { return models[i].ID < models[j].ID })
 	return models, nil

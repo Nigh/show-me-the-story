@@ -1,6 +1,6 @@
 <script>
   import { api } from '../lib/api.js';
-  import { progress, config, streamingContent, streamingChapterIdx, taskRunning, addToast, showConfirm, outlineCharacterSuggestions, outlineCharacterShowSuggestions, settings } from '../lib/stores.js';
+  import { progress, config, streamingContent, streamingChapterIdx, taskRunning, addToast, showConfirm, outlineCharacterSuggestions, outlineCharacterShowSuggestions, settings, currentProject } from '../lib/stores.js';
   import { t } from '../lib/i18n/index.js';
   import { onMount, tick } from 'svelte';
   import ConfigChangePanel from '../components/ConfigChangePanel.svelte';
@@ -8,8 +8,8 @@
 
   const OUTLINE_FOCUS_KEY = 'showmethestory.outlineFocusChapter';
 
-  function isOutlineEditable(status) {
-    return status === 'pending' || status === 'writing' || status === 'review';
+  function isOutlineEditable(ch) {
+    return ch.status === 'pending' && !ch.content_rev && !ch.inherited;
   }
 
   $: p = $progress;
@@ -38,10 +38,17 @@
   let showRevise = false;
 
   // 内联编辑
-  let editingNum = -1;
-  let editTitle = '';
-  let editOutline = '';
-  let editCharactersText = '';
+  let drafts = {};
+  let draftVersion = '';
+  let conflicts = [];
+  let checkingEdits = false;
+  $: editCount = Object.keys(drafts).length;
+
+  let draftProject = $currentProject;
+  $: if ($currentProject !== draftProject) {
+    draftProject = $currentProject;
+    cancelEdit();
+  }
 
   // Cast edit lines: "Name", "Name*", "Name|note", "Name*|note" (* = first appearance)
   function formatCharactersEdit(chars) {
@@ -139,7 +146,7 @@
     const num = parseInt(raw, 10);
     if (!num) return;
     const ch = chapters.find(c => c.num === num);
-    if (!ch || !isOutlineEditable(ch.status) || $taskRunning) return;
+    if (!ch || !isOutlineEditable(ch) || $taskRunning) return;
     startEdit(ch);
     await tick();
     const el = document.querySelector(`[data-outline-chapter="${num}"]`);
@@ -208,28 +215,39 @@
   function continueWithoutStorySetup() { setupPromptOpen = false; setupSkipped = true; generateContinuation(); }
 
   function startEdit(ch) {
-    editingNum = ch.num;
-    editTitle = ch.title;
-    editOutline = ch.outline;
-    editCharactersText = formatCharactersEdit(ch.characters);
+    if (checkingEdits || drafts[ch.num]) return;
+    if (!Object.keys(drafts).length) draftVersion = p.outline_edit_version;
+    drafts = { ...drafts, [ch.num]: {
+      num: ch.num, title: ch.title, outline: ch.outline, cast: formatCharactersEdit(ch.characters),
+    } };
   }
 
   function cancelEdit() {
-    editingNum = -1;
+    drafts = {};
+    draftVersion = '';
+    conflicts = [];
   }
 
   async function saveEdit() {
-    if (!editTitle.trim() || !editOutline.trim()) { addToast($t('outline.toasts.editRequired'), 'error'); return; }
+    const edits = Object.values(drafts).map(ch => ({
+      num: ch.num, title: ch.title.trim(), outline: ch.outline.trim(), characters: parseCharactersEdit(ch.cast),
+    }));
+    if (edits.some(ch => !ch.title || !ch.outline)) { addToast($t('outline.toasts.editRequired'), 'error'); return; }
+    checkingEdits = true;
+    conflicts = [];
     try {
-      await api('PUT', '/api/outline/' + editingNum, {
-        title: editTitle.trim(),
-        outline: editOutline.trim(),
-        characters: parseCharactersEdit(editCharactersText),
-      });
-      progress.set(await api('GET', '/api/progress'));
-      addToast($t('outline.toasts.editSaved', { num: editingNum }), 'success');
-      editingNum = -1;
+      const result = await api('PUT', '/api/outline/edits', { revision: draftVersion, edits });
+      if (!result.saved) {
+        conflicts = result.conflicts || [];
+        await tick();
+        document.getElementById('outline-edit-conflicts')?.focus();
+        return;
+      }
+      progress.set(result.progress);
+      addToast($t('outline.edit.saved'), 'success');
+      cancelEdit();
     } catch (e) { addToast(e.message, 'error'); }
+    finally { checkingEdits = false; }
   }
 
   async function previewImportSplit() {
@@ -452,6 +470,27 @@
         <button class="btn btn-primary btn-xs" on:click={resumeImport} disabled={$taskRunning}>{$t('outline.import.resume')}</button>
       </div>
     {/if}
+    {#if editCount}
+      <div class="card bg-base-200 p-4 space-y-3">
+        <div class="flex flex-wrap items-center gap-2">
+          <p class="grow text-sm">{$t('outline.edit.drafts', { n: editCount })}</p>
+          <button class="btn btn-ghost btn-sm" on:click={cancelEdit} disabled={checkingEdits}>{$t('outline.edit.discard')}</button>
+          <button class="btn btn-primary btn-sm" on:click={saveEdit} disabled={checkingEdits || $taskRunning}>{$t(checkingEdits ? 'outline.edit.checking' : 'outline.edit.save')}</button>
+        </div>
+        {#if conflicts.length}
+          <div id="outline-edit-conflicts" tabindex="-1" role="alert" class="space-y-2">
+            <h3 class="font-semibold">{$t('outline.edit.conflicts')}</h3>
+            {#each conflicts as c}
+              <div class="rounded border border-error/40 p-2 text-sm">
+                <p>{$t('outline.edit.conflictChapters', { a: c.chapter, b: c.other_chapter })} · {c.reason}</p>
+                <blockquote>{c.quote}</blockquote>
+                <blockquote>{c.other_quote}</blockquote>
+              </div>
+            {/each}
+          </div>
+        {/if}
+      </div>
+    {/if}
     <ConfigChangePanel />
 
     {#if $outlineCharacterShowSuggestions && $outlineCharacterSuggestions.length > 0}
@@ -542,21 +581,17 @@
               </div>
               {#if group.synopsis}<p class="whitespace-pre-wrap text-sm text-base-content/70 mb-3">{group.synopsis}</p>{/if}
           {#each group.chapters as ch (ch.num)}
-            {#if editingNum === ch.num}
+            {#if drafts[ch.num]}
               <div data-outline-chapter={ch.num} class="bg-base-300 rounded-lg p-3 space-y-2 ring-1 ring-primary/50">
                 <div class="flex items-center gap-2">
                   <span class="text-sm font-bold text-base-content/65 shrink-0">{$t('outline.chapter.chapterLabel', { num: ch.num })}</span>
-                  <input type="text" class="input input-sm flex-1" bind:value={editTitle} placeholder={$t('outline.chapter.titlePlaceholder')} disabled={$taskRunning} />
+                  <input type="text" class="input input-sm flex-1" bind:value={drafts[ch.num].title} placeholder={$t('outline.chapter.titlePlaceholder')} disabled={$taskRunning || checkingEdits} />
                 </div>
-                <textarea class="textarea textarea-sm w-full h-24 text-sm" bind:value={editOutline} placeholder={$t('outline.chapter.outlinePlaceholder')} disabled={$taskRunning}></textarea>
+                <textarea class="textarea textarea-sm w-full h-24 text-sm" bind:value={drafts[ch.num].outline} placeholder={$t('outline.chapter.outlinePlaceholder')} disabled={$taskRunning || checkingEdits}></textarea>
                 <div>
-                  <label for="chapter-cast" class="text-xs text-base-content/65 mb-1 block">{$t('outline.chapter.castLabel')}</label>
-                  <textarea id="chapter-cast" class="textarea textarea-sm w-full h-16 text-sm font-mono" bind:value={editCharactersText} placeholder={$t('outline.chapter.castPlaceholder')} disabled={$taskRunning}></textarea>
+                  <label for={`chapter-cast-${ch.num}`} class="text-xs text-base-content/65 mb-1 block">{$t('outline.chapter.castLabel')}</label>
+                  <textarea id={`chapter-cast-${ch.num}`} class="textarea textarea-sm w-full h-16 text-sm font-mono" bind:value={drafts[ch.num].cast} placeholder={$t('outline.chapter.castPlaceholder')} disabled={$taskRunning || checkingEdits}></textarea>
                   <p class="text-xs text-base-content/65 mt-0.5">{$t('outline.chapter.castHint')}</p>
-                </div>
-                <div class="flex justify-end gap-2">
-                  <button class="btn btn-ghost btn-xs" on:click={cancelEdit}>{$t('common.cancel')}</button>
-                  <button class="btn btn-success btn-xs" on:click={saveEdit} disabled={$taskRunning}>{$t('common.save')}</button>
                 </div>
               </div>
             {:else}
@@ -564,14 +599,14 @@
               <!-- svelte-ignore a11y-no-static-element-interactions -->
               <div
                 data-outline-chapter={ch.num}
-                class="bg-base-300 rounded-lg p-2.5 group {isOutlineEditable(ch.status) && !$taskRunning ? 'cursor-pointer hover:ring-1 hover:ring-primary/40' : ''}"
-                on:click={() => isOutlineEditable(ch.status) && !$taskRunning && startEdit(ch)}
+                class="bg-base-300 rounded-lg p-2.5 group {isOutlineEditable(ch) && !$taskRunning ? 'cursor-pointer hover:ring-1 hover:ring-primary/40' : ''}"
+                on:click={() => isOutlineEditable(ch) && !$taskRunning && startEdit(ch)}
               >
                 <div class="flex items-center gap-2">
                   <span class="text-sm font-bold text-base-content/65 w-12 shrink-0">{ch.num}</span>
                   <span class="text-sm font-medium flex-1 min-w-0 truncate">{ch.title}</span>
                   <span class="badge badge-xs {statusMeta[ch.status]?.cls || 'badge-ghost'}">{statusMeta[ch.status]?.label || ch.status}</span>
-                  {#if isOutlineEditable(ch.status)}
+                  {#if isOutlineEditable(ch)}
                     <span class="text-xs text-primary opacity-0 group-hover:opacity-100 transition-opacity shrink-0">{$t('outline.chapter.editTag')}</span>
                   {/if}
                 </div>

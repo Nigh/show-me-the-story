@@ -14,9 +14,14 @@ type APIConfig struct {
 	BaseURL             string `json:"base_url"`
 	URLStrict           bool   `json:"url_strict,omitempty"` // true = 不自动插入 /v1，仅补 /chat/completions
 	Model               string `json:"model"`
-	MaxTokens           int    `json:"max_tokens,omitempty"` // 0 = 模型默认；新建默认 32768；Agent 调用建议 ≥ 8192
+	MaxTokens           int    `json:"max_tokens,omitempty"`
 	HTTPTimeoutSeconds  int    `json:"http_timeout_seconds"`
-	ContextBudgetTokens int    `json:"context_budget_tokens"` // 模型上下文预算，默认 300000
+	ContextBudgetTokens int    `json:"context_budget_tokens"`
+	ManualContext       bool   `json:"manual_context"`
+	ManualOutput        bool   `json:"manual_output"`
+	ProviderContext     int    `json:"provider_context,omitempty"`
+	ProviderOutput      int    `json:"provider_output,omitempty"`
+	BudgetInvalid       bool   `json:"-"`
 }
 
 type Config struct {
@@ -123,8 +128,20 @@ func LoadAPIConfig(path string) (*APIConfig, error) {
 	if cfg.HTTPTimeoutSeconds <= 0 {
 		cfg.HTTPTimeoutSeconds = DefaultHTTPTimeoutSeconds
 	}
-	// ContextBudgetTokens <= 0 is filled in by llm.EnsureContextBudget at
-	// startup (needs an API round-trip, so it lives outside this package).
+	var modes struct {
+		Context *bool `json:"manual_context"`
+		Output  *bool `json:"manual_output"`
+	}
+	if err := json.Unmarshal(data, &modes); err != nil {
+		return nil, err
+	}
+	if modes.Context == nil && cfg.ContextBudgetTokens > 0 && cfg.ContextBudgetTokens != DefaultContextBudgetTokens {
+		cfg.ManualContext = true
+	}
+	if modes.Output == nil && cfg.MaxTokens > 0 && cfg.MaxTokens != DefaultMaxTokens {
+		cfg.ManualOutput = true
+	}
+	// Model budgets are resolved after load, once provider metadata is available.
 
 	return &cfg, nil
 }

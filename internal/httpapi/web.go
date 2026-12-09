@@ -71,6 +71,7 @@ func StartWebServer(apiCfg *config.APIConfig, apiCfgPath string, logger *sse.Log
 	mux.HandleFunc("POST /api/outline/characters/confirm", h.PostOutlineCharactersConfirm)
 	mux.HandleFunc("POST /api/outline/entities/confirm", h.PostOutlineEntitiesConfirm)
 	mux.HandleFunc("POST /api/outline/entities/retry", h.PostOutlineEntitiesRetry)
+	mux.HandleFunc("PUT /api/outline/edits", h.PutChapterOutline)
 	mux.HandleFunc("PUT /api/outline/{num}", h.PutChapterOutline)
 
 	mux.HandleFunc("GET /api/chapters/{num}", h.GetChapterContent)

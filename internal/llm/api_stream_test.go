@@ -17,7 +17,11 @@ func TestStreamIntegrity(t *testing.T) {
 	chunk := func(content, reason string) string {
 		return fmt.Sprintf("data:{\"choices\":[{\"delta\":{\"content\":%q},\"finish_reason\":%q}]}\r\n\r\n", content, reason)
 	}
-	long := strings.Repeat("章", 30000)
+	var payload strings.Builder
+	for i := range 10000 {
+		fmt.Fprintf(&payload, "第%d章。", i)
+	}
+	long := payload.String()
 	for _, tt := range []struct {
 		name, wire, want, reason, errText string
 		shortBody                         bool
