@@ -941,7 +941,7 @@ export default {
   'proofread.downloadBook': 'Export manuscript', 'proofread.downloadOutline': 'Export all outlines', 'proofread.downloadReport': 'Export report',
   'proofread.backupConfirm': 'I saved both manuscript and outline backups', 'proofread.enter': 'Enter final proofreading',
   'proofread.boundary': 'Automatic proofreading improves wording only. It cannot change plot, facts, foreshadows, or paragraph structure; judgment and structural problems remain in the report.',
-  'proofread.preferences': 'Optional style preferences (no plot changes)', 'proofread.apply': 'Proofread full manuscript', 'proofread.analyze': 'Generate interactive report',
+  'proofread.preferences': 'Optional style preferences (no plot changes)', 'proofread.apply': 'Automatically proofread full manuscript', 'proofread.analyze': 'Interactively proofread full manuscript',
   'proofread.started': 'Task started', 'proofread.applyConfirm': 'Proofread every chapter while preserving paragraph structure? This project cannot resume writing after prose changes.',
   'proofread.analyzeConfirm': 'Analyze the manuscript and generate issues for manual review?', 'proofread.someFailed': 'Some chapters failed and were left unchanged. You can run proofreading again later.',
   'proofread.resultTitle': 'Automatic proofreading results', 'proofread.resultSummary': 'Improved {blocks} paragraphs across {chapters} chapters.',
