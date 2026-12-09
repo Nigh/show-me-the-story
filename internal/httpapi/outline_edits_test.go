@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"showmethestory/internal/config"
 	"showmethestory/internal/sse"
@@ -57,5 +59,44 @@ func TestOutlineEditsSaveOnlyAfterReview(t *testing.T) {
 	}
 	if res := submit("Alice knocks again"); res.Code != 409 || h.state.Chapters[0].Outline != "Alice knocks" {
 		t.Fatalf("stale batch changed state: %d %s", res.Code, res.Body)
+	}
+}
+
+func TestStopCancelsOutlineReviewThroughRequestGate(t *testing.T) {
+	started := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		close(started)
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+	logger := sse.NewLogBroadcaster()
+	defer logger.Close()
+	h := NewHandlers(&config.APIConfig{BaseURL: server.URL}, "", logger, t.TempDir(), "test")
+	h.projectName = "test"
+	h.progressPath = filepath.Join(h.progDir, "progress.json")
+	h.state.Chapters = []story.ChapterState{{Num: 1, Title: "Old", Outline: "Original", Status: story.StatusPending}}
+	mux := http.NewServeMux()
+	mux.HandleFunc("PUT /api/outline/{num}", h.PutChapterOutline)
+	mux.HandleFunc("POST /api/task/stop", h.PostTaskStop)
+	handler := projectWriteMiddleware(mux)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	edit := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		handler.ServeHTTP(edit, httptest.NewRequest("PUT", "/api/outline/1", strings.NewReader(`{"title":"New","outline":"New plot"}`)).WithContext(ctx))
+		close(done)
+	}()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("review did not start")
+	}
+	stop := httptest.NewRecorder()
+	handler.ServeHTTP(stop, httptest.NewRequest("POST", "/api/task/stop", nil))
+	<-done
+	if stop.Code != http.StatusOK || edit.Code != http.StatusBadGateway || h.isTaskRunning() || h.state.Chapters[0].Title != "Old" {
+		t.Fatalf("stop=%d edit=%d title=%q", stop.Code, edit.Code, h.state.Chapters[0].Title)
 	}
 }

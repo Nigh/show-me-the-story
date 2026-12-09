@@ -70,6 +70,15 @@ func CheckOutlineEdits(ctx context.Context, api *config.APIConfig, cfg *config.C
 	if i18n.NormalizeLanguage(cfg.Language) == i18n.LangZH {
 		system = `核查提供的章纲，找出时间线、事实、人物或情节的明确矛盾。不要把悬念、情节演变或文风差异当成冲突。检查组内及不同组之间的冲突。只返回 JSON：{"conflicts":[{"chapter":1,"other_chapter":2,"quote":"原文","other_quote":"原文","reason":"说明"}]}。章号须出自输入，引文须逐字匹配章名或章纲。没有冲突时返回 {"conflicts":[]}。`
 	}
+	for _, batch := range state.OutlineBatches {
+		if batch.PlannedFinal {
+			if i18n.NormalizeLanguage(cfg.Language) == i18n.LangZH {
+				system += fmt.Sprintf("\n第 %d 章的作者结尾意图：%s，风格：%s，要求：%s。按结尾意图核查，不强加续写钩子。", batch.EndCh, batch.EndingIntent, batch.EndingStyle, batch.EndingRequirements)
+			} else {
+				system += fmt.Sprintf("\nAuthor's ending at chapter %d: intent %s, style %s, requirements %s. Respect the ending; do not require a cliffhanger.", batch.EndCh, batch.EndingIntent, batch.EndingStyle, batch.EndingRequirements)
+			}
+		}
+	}
 	budget := llm.PromptInputBudget(api)*2/3 - utf8.RuneCountInString(system) - 128
 	if budget <= 0 {
 		return nil, fmt.Errorf("insufficient input budget for outline review")
