@@ -25,10 +25,11 @@ import (
 )
 
 type Handlers struct {
-	apiCfg     *config.APIConfig
-	apiCfgPath string
-	logger     *sse.LogBroadcaster
-	version    string
+	apiCfg            *config.APIConfig
+	apiCfgPath        string
+	apiConfigEditable bool
+	logger            *sse.LogBroadcaster
+	version           string
 
 	// Project management
 	progDir     string
@@ -66,20 +67,21 @@ type Handlers struct {
 
 func NewHandlers(apiCfg *config.APIConfig, apiCfgPath string, logger *sse.LogBroadcaster, progDir string, version string) *Handlers {
 	return &Handlers{
-		apiCfg:      apiCfg,
-		apiCfgPath:  apiCfgPath,
-		logger:      logger,
-		version:     version,
-		progDir:     progDir,
-		cfg:         config.DefaultConfig(),
-		state:       &story.Progress{Phase: "writing", BookStatus: story.BookStatusActive},
-		settings:    &story.ProjectSettings{},
-		postprocess: story.NewProofreadState(),
+		apiCfg:            apiCfg,
+		apiCfgPath:        apiCfgPath,
+		apiConfigEditable: true,
+		logger:            logger,
+		version:           version,
+		progDir:           progDir,
+		cfg:               config.DefaultConfig(),
+		state:             &story.Progress{Phase: "writing", BookStatus: story.BookStatusActive},
+		settings:          &story.ProjectSettings{},
+		postprocess:       story.NewProofreadState(),
 	}
 }
 
 func (h *Handlers) storysDir() string {
-	return filepath.Join(h.progDir, "storys")
+	return config.DataPath(h.progDir, "STORY_PROJECT_DIR", "storys")
 }
 
 // projectDir returns the current project's directory (empty if no project selected).
@@ -89,7 +91,7 @@ func (h *Handlers) projectDir() string {
 	if h.projectName == "" {
 		return h.progDir
 	}
-	return filepath.Join(h.progDir, "storys", h.projectName)
+	return filepath.Join(h.storysDir(), h.projectName)
 }
 
 // switchProject loads all project-specific data for the given project name.
@@ -100,7 +102,7 @@ func (h *Handlers) switchProject(name string) error {
 	h.projectMu.Lock()
 	defer h.projectMu.Unlock()
 
-	projectDir := filepath.Join(h.progDir, "storys", name)
+	projectDir := filepath.Join(h.storysDir(), name)
 	if info, err := os.Stat(projectDir); err != nil || !info.IsDir() {
 		return fmt.Errorf("项目目录不存在: %s", name)
 	}
@@ -359,10 +361,17 @@ func (h *Handlers) PostTaskStop(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handlers) GetAPIConfig(w http.ResponseWriter, r *http.Request) {
-	h.writeJSON(w, http.StatusOK, h.apiCfg)
+	h.writeJSON(w, http.StatusOK, struct {
+		*config.APIConfig
+		Editable bool `json:"editable"`
+	}{h.apiCfg, h.apiConfigEditable})
 }
 
 func (h *Handlers) PutAPIConfig(w http.ResponseWriter, r *http.Request) {
+	if !h.apiConfigEditable {
+		h.writeErrorReq(w, r, http.StatusForbidden, "api_config_read_only")
+		return
+	}
 	if h.rejectIfTaskRunning(w, r) {
 		return
 	}
@@ -391,7 +400,7 @@ func (h *Handlers) PutAPIConfig(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.apiCfg = &newCfg
-	h.writeJSON(w, http.StatusOK, h.apiCfg)
+	h.GetAPIConfig(w, r)
 }
 
 func (h *Handlers) PostAPIModels(w http.ResponseWriter, r *http.Request) {
@@ -2827,7 +2836,7 @@ func (h *Handlers) PostChatMessage(w http.ResponseWriter, r *http.Request) {
 			ProgressPath: h.progressPath,
 			CfgPath:      h.cfgPath,
 			SessionsDir:  h.sessionsDir,
-			ProjectDir:   filepath.Join(h.progDir, "storys", h.projectName),
+			ProjectDir:   filepath.Join(h.storysDir(), h.projectName),
 			StartAsync: func(taskName string, fn func(goCtx context.Context) error) {
 				// 子任务必须计入 activeWork，否则 Agent 主循环结束后锁被释放，
 				// 子任务仍在运行时新任务可并发进入，造成数据竞争。

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"showmethestory/internal/config"
 	"showmethestory/internal/fsutil"
 	"sort"
 	"strings"
@@ -44,7 +45,9 @@ type SkillRegistryState struct {
 	Skills map[string]SkillRegistryRecord `json:"skills"`
 }
 
-func SkillLibraryDir(progDir string) string { return filepath.Join(progDir, "skills") }
+func SkillLibraryDir(progDir string) string {
+	return config.DataPath(progDir, "STORY_SKILL_DIR", "skills")
+}
 
 func safeSkillRelativePath(name string) (string, error) {
 	name = strings.ReplaceAll(name, `\`, "/")

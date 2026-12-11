@@ -59,9 +59,14 @@ func main() {
 	}
 
 	// Create storys directory
-	storysDir := filepath.Join(progDir, "storys")
+	storysDir := config.DataPath(progDir, "STORY_PROJECT_DIR", "storys")
 	if err := os.MkdirAll(storysDir, 0755); err != nil {
 		devlog.Event("warn", "startup_directory_failed", append(devlog.ErrorAttrs(err), "stage", "storys_directory")...)
+	}
+
+	apiEditable, err := config.APIConfigEditable()
+	if err != nil {
+		log.Fatal(err)
 	}
 
 	// Load API config (global, shared across projects; always in progDir)
@@ -102,5 +107,5 @@ func main() {
 		os.Exit(1)
 	}
 
-	httpapi.StartWebServer(apiCfg, apiCfgPath, logger, port, progDir, version, staticFS)
+	httpapi.StartWebServer(apiCfg, apiCfgPath, logger, port, progDir, version, staticFS, apiEditable)
 }

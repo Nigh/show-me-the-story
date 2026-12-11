@@ -1,0 +1,17 @@
+**
+!go.mod
+!main.go
+!internal/
+!internal/**
+!frontend/
+frontend/**
+!frontend/index.html
+!frontend/package.json
+!frontend/package-lock.json
+!frontend/svelte.config.js
+!frontend/vite.config.js
+!frontend/src/
+!frontend/src/**
+!docs/
+docs/**
+!docs/show-me-the-story.webp

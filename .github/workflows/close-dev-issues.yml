@@ -1,4 +1,4 @@
-name: Close outline and model issues after dev merge
+name: Close linked issues after dev merge
 
 on:
   push:
@@ -11,22 +11,31 @@ permissions:
 jobs:
   close-issues:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - branch: feat/outline-model-guardrails
+            issues: "151 158"
+          - branch: feat/docker-deployment
+            issues: "142"
     steps:
       - name: Close issues for the merged feature PR
         env:
           GH_TOKEN: ${{ github.token }}
+          PR_BRANCH: ${{ matrix.branch }}
+          ISSUE_NUMBERS: ${{ matrix.issues }}
         shell: bash
         run: |
           set -euo pipefail
           owner="${GITHUB_REPOSITORY%%/*}"
           # A workflow introduced by the feature can run on the very push that merges it.
           prs=$(gh api --method GET "repos/${GITHUB_REPOSITORY}/pulls" \
-            -f state=closed -f base=dev -f head="${owner}:feat/outline-model-guardrails")
+            -f state=closed -f base=dev -f head="${owner}:${PR_BRANCH}")
           if jq -e --slurpfile event "$GITHUB_EVENT_PATH" '
             ($event[0] | [.after, .commits[]?.id]) as $pushed
             | any(.[]; .merged_at != null and (.merge_commit_sha as $sha | $pushed | index($sha) != null))
           ' <<< "$prs" > /dev/null; then
-            for issue in 151 158; do
+            for issue in $ISSUE_NUMBERS; do
               gh api --method PATCH "repos/${GITHUB_REPOSITORY}/issues/${issue}" \
                 -f state=closed -f state_reason=completed --silent
             done

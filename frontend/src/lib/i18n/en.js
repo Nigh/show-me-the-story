@@ -963,6 +963,7 @@ export default {
   'proofread.continueTitle': 'Need to continue the story?', 'proofread.continueHint': 'Create a continuation project from the frozen settings, facts, outlines, summaries, and a foreshadow snapshot. Proofread prose is not copied; planning resumes at the next chapter and progress counts only new chapters.',
   'proofread.continueName': 'New project name (not book title)', 'proofread.createContinuation': 'Create continuation', 'proofread.continueCreated': 'Continuation project created',
   'config.api.globalHint': 'Global connection settings shared by all story projects.',
+  'config.api.readOnly': 'API settings are read-only for this deployment.',
   'config.story.pageHint': 'Outline generation uses the story type, writing style, and point of view. Set the title and chapter length here too.',
   'storyData.intro': 'Manage {characters} characters, {worldview} worldview entries, {organizations} organizations, and {relations} relationships in one place. Review outline and prose suggestions before saving them.',
   'storyHistory.title': 'Story data history',

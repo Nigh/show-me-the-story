@@ -1,0 +1,34 @@
+services:
+  story:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "${STORY_BIND_ADDRESS:-127.0.0.1}:${STORY_HOST_PORT:-48090}:48090"
+    environment:
+      # Read on each start. Relative paths are resolved under /data.
+      STORY_PROJECT_DIR: "${STORY_PROJECT_DIR:-/data/storys}"
+      STORY_SKILL_DIR: "${STORY_SKILL_DIR:-/data/skills}"
+      STORY_API_CONFIG_EDITABLE: "${STORY_API_CONFIG_EDITABLE:-true}"
+      # Comma-separated Skill IDs. Applies when creating a new project.
+      STORY_DEFAULT_ENABLED_SKILLS: "${STORY_DEFAULT_ENABLED_SKILLS:-}"
+      # API defaults below apply only when /data/api.json does not exist.
+      STORY_API_KEY: "${STORY_API_KEY:-}"
+      STORY_API_BASE_URL: "${STORY_API_BASE_URL:-}"
+      STORY_API_URL_STRICT: "${STORY_API_URL_STRICT:-false}"
+      STORY_API_MODEL: "${STORY_API_MODEL:-}"
+      STORY_API_HTTP_TIMEOUT_SECONDS: "${STORY_API_HTTP_TIMEOUT_SECONDS:-600}"
+      # Leave these empty for automatic budgets (fallbacks 300000 and 32768).
+      # Providing a token count selects manual mode unless explicitly set to false.
+      STORY_API_CONTEXT_BUDGET_TOKENS: "${STORY_API_CONTEXT_BUDGET_TOKENS:-}"
+      STORY_API_MAX_TOKENS: "${STORY_API_MAX_TOKENS:-}"
+      STORY_API_MANUAL_CONTEXT: "${STORY_API_MANUAL_CONTEXT:-}"
+      STORY_API_MANUAL_OUTPUT: "${STORY_API_MANUAL_OUTPUT:-}"
+    volumes:
+      - story-data:/data
+      # Optional host directories. Create them with write access for 1000:1000.
+      # Keep these targets aligned with STORY_PROJECT_DIR and STORY_SKILL_DIR.
+      # - ./storys:/data/storys
+      # - ./skills:/data/skills
+
+volumes:
+  story-data:
