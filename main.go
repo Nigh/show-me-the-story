@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"net"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"showmethestory/internal/config"
 	"showmethestory/internal/devlog"
@@ -21,7 +23,10 @@ var staticFiles embed.FS
 // version is injected by CI via -ldflags "-X main.version=...".
 var version = "dev"
 
-const defaultPort = ":48090"
+const (
+	defaultHost = "127.0.0.1"
+	defaultPort = "48090"
+)
 
 func main() {
 	// Determine program directory (progDir)
@@ -79,11 +84,15 @@ func main() {
 		fmt.Println(" [系统] 请通过 Web UI 配置 API 地址和模型后再使用")
 	}
 
-	port := os.Getenv("PORT")
-	if port == "" {
-		port = defaultPort
-	} else {
-		port = ":" + port
+	addr := listenAddr()
+	storyToken := strings.TrimSpace(os.Getenv("STORY_TOKEN"))
+	if storyToken != "" && (len(storyToken) < 16 || strings.ContainsAny(storyToken, " \t\r\n;")) {
+		fmt.Fprintln(os.Stderr, " [错误] STORY_TOKEN 至少 16 个字符，且不能包含空白或分号")
+		os.Exit(1)
+	}
+	if !isLoopbackAddr(addr) && storyToken == "" {
+		fmt.Fprintln(os.Stderr, " [错误] 非回环监听需要设置 STORY_TOKEN，并用 /?token=... 首次打开界面")
+		os.Exit(1)
 	}
 
 	logger := sse.NewLogBroadcaster()
@@ -101,5 +110,27 @@ func main() {
 		os.Exit(1)
 	}
 
-	httpapi.StartWebServer(apiCfg, apiCfgPath, logger, port, progDir, version, staticFS)
+	httpapi.StartWebServer(apiCfg, apiCfgPath, logger, addr, progDir, version, staticFS)
+}
+
+// listenAddr keeps the UI on loopback unless the operator explicitly opts into
+// a wider listen address. STORY_HOST may be 0.0.0.0 or a specific interface.
+func listenAddr() string {
+	host := strings.Trim(strings.TrimSpace(os.Getenv("STORY_HOST")), "[]")
+	if host == "" {
+		host = defaultHost
+	}
+	port := strings.TrimSpace(os.Getenv("PORT"))
+	if port == "" {
+		port = defaultPort
+	}
+	return net.JoinHostPort(host, strings.TrimPrefix(port, ":"))
+}
+
+func isLoopbackAddr(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	return host == "localhost" || host == "127.0.0.1" || host == "::1"
 }

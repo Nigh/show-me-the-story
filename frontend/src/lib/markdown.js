@@ -12,6 +12,13 @@ export function renderMarkdown(text) {
   try {
     return DOMPurify.sanitize(marked.parse(text));
   } catch {
-    return text;
+    // Fail closed: never feed the unsanitized source back into {@html}.
+    return escapeHtml(text);
   }
+}
+
+export function escapeHtml(text) {
+  return String(text).replace(/[&<>"']/g, (ch) => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]
+  ));
 }

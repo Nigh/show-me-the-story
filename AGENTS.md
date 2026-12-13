@@ -5,7 +5,7 @@
 ## 项目概览
 
 - 单二进制 Go Web 应用，完整应用体积不到 5 MB；Go 后端只使用标准库，前端产物与内置 Skill 通过 `embed.FS` 嵌入。
-- Go `1.25.1`，模块 `showmethestory`；默认端口 `:48090`，可用 `PORT` 覆盖。
+- Go `1.25.1`，模块 `showmethestory`；默认只监听 `127.0.0.1:48090`，`PORT` 覆盖端口，`STORY_HOST` 显式扩大监听范围。
 - 前端：Vite 5、Svelte 4、Tailwind CSS 4、DaisyUI 5、`@xianii/design-system`；Playwright 仅使用系统 Google Chrome 生成 README 截图。
 - 当前项目格式固定为 v4；项目默认保存在程序目录的 `storys/<项目名>/`。
 - 项目语言 `zh` / `en` 决定模型提示词、正文和内置 Skill；UI 语言由浏览器独立切换。
@@ -72,6 +72,14 @@ main.go
 - `frontend/src/`：Svelte 页面、组件、stores、API/SSE/i18n；生产产物仅在 `frontend/dist/`。
 
 依赖必须保持单向：`httpapi → agent → story → 基础包`。`sse` 的事件负载保持 `any`，不得反向依赖领域包。不要恢复已废弃的根目录 `static/` 单页实现。
+
+## 本地安全边界
+
+- `/api/*` 统一经过 `authMiddleware`：启动时生成随机 token，首页通过 `Set-Cookie` 下发 HttpOnly、SameSite=Strict 的 `story_token`；非回环监听必须设置至少 16 个字符的 `STORY_TOKEN`，首次通过 `/?token=...` 换取 Cookie；脚本可发送 Bearer token。`/api/events` 同样受保护。
+- 默认只监听回环地址；`STORY_HOST` 改为非回环时启动日志打印首次访问 URL 并告警。`Host` 只接受 localhost、IP 字面量、`STORY_HOST` 或 `STORY_ALLOWED_HOSTS`，防止 DNS rebinding。Vite 5173 仅在 loopback 请求上受信，可用 `STORY_DEV_ORIGIN` 覆盖。
+- 不设置通配 CORS；`Origin` 只允许同源、localhost、IP 字面量或 `STORY_ALLOWED_HOSTS` 中的名称，并附带 `nosniff`、`X-Frame-Options: DENY`、`no-referrer`。
+- Markdown 渲染异常必须转义为文本，禁止把原始输入回填到 `{@html}`。
+- API Base URL 只接受 http/https 且禁止 userinfo；LLM HTTP 客户端不跨主机跟随重定向。
 
 ## 持久化与兼容边界
 

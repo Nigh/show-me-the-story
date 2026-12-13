@@ -83,7 +83,7 @@ On Windows, double-click the executable or run:
 .\show-me-the-story.exe "D:\Novels"
 ```
 
-Check the project directory printed at startup. An invalid directory argument falls back to the working directory. The default port is 48090; override it with the `PORT` environment variable.
+Check the project directory printed at startup. An invalid directory argument falls back to the working directory. The server listens on `127.0.0.1:48090` by default; override the port with `PORT`, and only on a trusted network widen the interface with `STORY_HOST` (for example `0.0.0.0`). Non-loopback use requires `STORY_TOKEN` (at least 16 characters); open the printed `/?token=...` URL once to set the session cookie (replace `localhost` with this machine's address from another device). Scripted clients can send `Authorization: Bearer <token>` instead. If a hostname or reverse proxy is used, add it to `STORY_ALLOWED_HOSTS`.
 
 Projects live in `storys/<project>/`. Stop tasks and close the program before copying the entire data directory for backup or migration. This release only opens v4 projects. Use the version recommended by the project list for older formats; do not edit the format number manually.
 
@@ -91,7 +91,7 @@ After tasks finish, use **Back up ZIP** in the project list to download a comple
 
 After an interrupted prose/progress save, reopening the project attempts to restore the last complete save. Damaged chapter files or failed recovery prevent the project from opening and display diagnostics. Preserve the entire project directory, including `progress.json.rollback` if present, then resolve file access problems or restore a backup. The rollback journal is not version history or a replacement for regular backups; do not run multiple writers against the same project.
 
-Files are stored locally, but AI operations send relevant prose, settings, and prompts to your configured model service, which may charge for usage. API keys are stored in `api.json`; inspect shared files and logs for sensitive information. Use the application in a trusted local environment, not directly exposed to the public internet.
+Files are stored locally, but AI operations send relevant prose, settings, and prompts to your configured model service, which may charge for usage. API keys are stored in `api.json`; inspect shared files and logs for sensitive information. The server binds to loopback by default and `/api` requires the UI session cookie; do not expose it to the public internet or an untrusted LAN.
 
 Release builds also write local diagnostics to `app.log` in the data directory shown at startup. Logs rotate at 5 MiB, retaining at most three files. Default logs contain task/request identifiers and error metadata, not prose or prompts. Inspect logs before sharing; see [diagnostic logging](docs/guide.en.md#diagnostics) for optional sensitive capture.
 
