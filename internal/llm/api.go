@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptrace"
+	"net/url"
 	"showmethestory/internal/config"
 	"showmethestory/internal/devlog"
 	"showmethestory/internal/sse"
@@ -140,6 +141,9 @@ func FetchModelContextWindow(apiCfg *config.APIConfig) int {
 	if apiCfg == nil || strings.TrimSpace(apiCfg.BaseURL) == "" || strings.TrimSpace(apiCfg.Model) == "" {
 		return 0
 	}
+	if err := validateBaseURL(apiCfg.BaseURL); err != nil {
+		return 0
+	}
 	modelsURL := resolveAPIBase(apiCfg.BaseURL, apiCfg.URLStrict) + "/models/" + apiCfg.Model
 
 	ctx := context.Background()
@@ -156,7 +160,7 @@ func FetchModelContextWindow(apiCfg *config.APIConfig) int {
 		req.Header.Set("Authorization", "Bearer "+apiCfg.APIKey)
 	}
 
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := newHTTPClient(10 * time.Second)
 	resp, err := client.Do(req)
 	if err != nil {
 		requestErr = safeFailure("model context request", err)
@@ -184,9 +188,39 @@ func FetchModelContextWindow(apiCfg *config.APIConfig) int {
 	return result.ContextWindow
 }
 
+// validateBaseURL rejects schemes and shapes the HTTP client cannot safely use;
+// private/loopback hosts stay allowed for local model servers.
+func validateBaseURL(raw string) error {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return fmt.Errorf("API Base URL 必须是 http(s) 地址")
+	}
+	if u.User != nil {
+		return fmt.Errorf("API Base URL 不能包含用户信息")
+	}
+	return nil
+}
+
+// newHTTPClient never follows a redirect to a different host, so a configured
+// endpoint cannot bounce the request (and its Authorization header) elsewhere.
+func newHTTPClient(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout: timeout,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) == 0 || strings.EqualFold(req.URL.Hostname(), via[0].URL.Hostname()) {
+				return nil
+			}
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
 func ValidateConfig(apiCfg *config.APIConfig) error {
 	if strings.TrimSpace(apiCfg.BaseURL) == "" {
 		return fmt.Errorf("API Base URL 未配置")
+	}
+	if err := validateBaseURL(apiCfg.BaseURL); err != nil {
+		return err
 	}
 	if strings.TrimSpace(apiCfg.Model) == "" {
 		return fmt.Errorf("Model 未配置")
@@ -329,7 +363,7 @@ func CallAPIMessagesSync(ctx context.Context, apiCfg *config.APIConfig, messages
 	}
 
 	timeout := time.Duration(apiCfg.HTTPTimeoutSeconds) * time.Second
-	client := &http.Client{Timeout: timeout}
+	client := newHTTPClient(timeout)
 	if tracker != nil {
 		tracker.SetPhase("sending", 0)
 	}
@@ -498,7 +532,7 @@ func CallAPIStreamMessages(ctx context.Context, apiCfg *config.APIConfig, messag
 	}
 
 	timeout := time.Duration(apiCfg.HTTPTimeoutSeconds) * time.Second
-	client := &http.Client{Timeout: timeout}
+	client := newHTTPClient(timeout)
 	if tracker != nil {
 		tracker.SetPhase("sending", 0)
 	}

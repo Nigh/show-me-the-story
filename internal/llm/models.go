@@ -24,6 +24,9 @@ func FetchModels(ctx context.Context, cfg *config.APIConfig) (models []ModelInfo
 	if cfg == nil || strings.TrimSpace(cfg.BaseURL) == "" {
 		return nil, fmt.Errorf("API base URL is required")
 	}
+	if err := validateBaseURL(cfg.BaseURL); err != nil {
+		return nil, err
+	}
 	endpoint := resolveAPIBase(cfg.BaseURL, cfg.URLStrict) + "/models"
 	devlog.RegisterSecret(cfg.APIKey)
 	diagnostic := beginRequest(ctx, "GET", endpoint, cfg.Model, false, "operation", "model_list")
@@ -35,7 +38,7 @@ func FetchModels(ctx context.Context, cfg *config.APIConfig) (models []ModelInfo
 	if cfg.APIKey != "" {
 		req.Header.Set("Authorization", "Bearer "+cfg.APIKey)
 	}
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := newHTTPClient(10 * time.Second)
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, safeFailure("model list request", err)
