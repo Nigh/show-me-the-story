@@ -2,12 +2,17 @@ package httpapi
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,8 +30,10 @@ import (
 
 // StartWebServer wires all routes and blocks serving HTTP. staticFiles must
 // be rooted at the built frontend (index.html at its top level).
-func StartWebServer(apiCfg *config.APIConfig, apiCfgPath string, logger *sse.LogBroadcaster, port, progDir, version string, staticFiles fs.FS) {
+func StartWebServer(apiCfg *config.APIConfig, apiCfgPath string, logger *sse.LogBroadcaster, addr, progDir, version string, staticFiles fs.FS) {
 	h := NewHandlers(apiCfg, apiCfgPath, logger, progDir, version)
+	token := authToken()
+	requireBootstrap := !isLoopbackAddr(addr)
 
 	mux := http.NewServeMux()
 
@@ -170,7 +177,22 @@ func StartWebServer(apiCfg *config.APIConfig, apiCfgPath string, logger *sse.Log
 		r = r.WithContext(ctx)
 
 		if r.URL.Path == "/" || r.URL.Path == "/index.html" {
+			if q := r.URL.Query().Get("token"); q != "" {
+				if subtle.ConstantTimeCompare([]byte(q), []byte(token)) != 1 {
+					http.Error(w, "invalid token", http.StatusUnauthorized)
+					return
+				}
+				http.SetCookie(w, sessionCookie(token))
+				http.Redirect(w, r, "/", http.StatusFound)
+				return
+			}
+			if requireBootstrap && !validToken(r, token) {
+				http.Error(w, "open this page with ?token=<STORY_TOKEN>", http.StatusUnauthorized)
+				return
+			}
+			http.SetCookie(w, sessionCookie(token))
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-store")
 			data, err := fs.ReadFile(staticFiles, "index.html")
 			if err != nil {
 				http.Error(w, "Internal Server Error", http.StatusInternalServerError)
@@ -182,22 +204,33 @@ func StartWebServer(apiCfg *config.APIConfig, apiCfgPath string, logger *sse.Log
 		fileServer.ServeHTTP(w, r)
 	})
 
-	handler := recoveryMiddleware(corsMiddleware(loggingMiddleware(projectWriteMiddleware(mux))))
+	handler := recoveryMiddleware(securityHeaders(authMiddleware(token, loggingMiddleware(projectWriteMiddleware(mux)))))
 
 	srv := &http.Server{
-		Addr:         port,
+		Addr:         addr,
 		Handler:      handler,
 		ReadTimeout:  30 * time.Second,
 		WriteTimeout: 0,
 		IdleTimeout:  120 * time.Second,
 	}
 
+	visitAddr := displayAddr(addr)
 	fmt.Printf(" [系统] AI 小说写手 Web UI 启动中...\n")
-	fmt.Printf(" [系统] 访问地址: http://localhost%s\n", port)
+	fmt.Printf(" [系统] 访问地址: http://%s\n", visitAddr)
+	if requireBootstrap {
+		fmt.Printf(" [系统] 首次访问: http://%s/?token=%s\n", visitAddr, url.QueryEscape(token))
+	}
+	if host, _, err := net.SplitHostPort(addr); err == nil && host != "127.0.0.1" && host != "::1" && host != "localhost" {
+		fmt.Printf(" [警告] 当前监听 %s（非回环），请仅在可信网络使用\n", addr)
+	}
 	fmt.Printf(" [系统] 程序目录: %s\n", progDir)
 	fmt.Printf(" [系统] 项目目录: %s\n", filepath.Join(progDir, "storys"))
 
-	go openBrowser(fmt.Sprintf("http://localhost%s", port))
+	browseURL := "http://" + visitAddr
+	if requireBootstrap {
+		browseURL += "/?token=" + url.QueryEscape(token)
+	}
+	go openBrowser(browseURL)
 
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		fmt.Fprintf(os.Stderr, " [错误] 服务器启动失败: %v\n", err)
@@ -409,15 +442,166 @@ func (h *Handlers) DeleteProject(w http.ResponseWriter, r *http.Request) {
 	h.writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
 
-func corsMiddleware(next http.Handler) http.Handler {
+func displayAddr(addr string) string {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return addr
+	}
+	if host == "0.0.0.0" || host == "::" || host == "127.0.0.1" {
+		host = "localhost"
+	}
+	return net.JoinHostPort(host, port)
+}
+
+const authCookieName = "story_token"
+
+func authToken() string {
+	if token := strings.TrimSpace(os.Getenv("STORY_TOKEN")); token != "" {
+		if len(token) < 16 {
+			log.Fatal("STORY_TOKEN must be at least 16 characters")
+		}
+		return token
+	}
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		log.Fatalf("generate session token: %v", err)
+	}
+	return hex.EncodeToString(buf)
+}
+
+func sessionCookie(token string) *http.Cookie {
+	return &http.Cookie{
+		Name:     authCookieName,
+		Value:    token,
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteStrictMode,
+	}
+}
+
+// authMiddleware keeps /api available to the local UI. The UI receives the
+// per-process token as an HttpOnly cookie from index.html; scripted clients can
+// pin STORY_TOKEN and send "Authorization: Bearer <token>".
+func authMiddleware(token string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-UI-Locale, Accept-Language, X-Content-Rev, X-Confirm-Fact-Impact")
-		if r.Method == "OPTIONS" {
-			w.WriteHeader(http.StatusOK)
+		if !allowedHost(r.Host) {
+			http.Error(w, "forbidden host", http.StatusForbidden)
 			return
 		}
+		if !strings.HasPrefix(r.URL.Path, "/api") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		origin := r.Header.Get("Origin")
+		if !allowedOrigin(origin, r.Host) {
+			http.Error(w, "forbidden origin", http.StatusForbidden)
+			return
+		}
+		// Vite's dev server proxies /api from loopback without the Go index
+		// cookie; trust that origin only for local requests.
+		if isLoopback(r.RemoteAddr) && isDevOrigin(origin) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if !validToken(r, token) {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// allowedHost blocks DNS-rebinding origins (arbitrary domain names) while
+// keeping localhost, IP-literal LAN access, and explicitly configured names.
+func allowedHost(host string) bool {
+	name, _, err := net.SplitHostPort(host)
+	if err != nil {
+		name = host
+	}
+	name = strings.Trim(name, "[]")
+	if name == "" {
+		return false
+	}
+	if name == "localhost" || name == "127.0.0.1" || name == "::1" || net.ParseIP(name) != nil {
+		return true
+	}
+	if configured := strings.Trim(strings.TrimSpace(os.Getenv("STORY_HOST")), "[]"); configured != "" && strings.EqualFold(name, configured) {
+		return true
+	}
+	for _, allowed := range strings.Split(os.Getenv("STORY_ALLOWED_HOSTS"), ",") {
+		if strings.EqualFold(name, strings.TrimSpace(allowed)) {
+			return true
+		}
+	}
+	return false
+}
+
+func validToken(r *http.Request, token string) bool {
+	if c, err := r.Cookie(authCookieName); err == nil && subtle.ConstantTimeCompare([]byte(c.Value), []byte(token)) == 1 {
+		return true
+	}
+	const prefix = "Bearer "
+	auth := r.Header.Get("Authorization")
+	return strings.HasPrefix(auth, prefix) && subtle.ConstantTimeCompare([]byte(auth[len(prefix):]), []byte(token)) == 1
+}
+
+func allowedOrigin(origin, host string) bool {
+	if origin == "" {
+		return true
+	}
+	u, err := url.Parse(origin)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return false
+	}
+	if strings.EqualFold(u.Host, host) {
+		return true
+	}
+	name := u.Hostname()
+	if name == "localhost" || name == "127.0.0.1" || name == "::1" || net.ParseIP(name) != nil {
+		return true
+	}
+	for _, allowed := range strings.Split(os.Getenv("STORY_ALLOWED_HOSTS"), ",") {
+		if strings.EqualFold(name, strings.TrimSpace(allowed)) {
+			return true
+		}
+	}
+	return false
+}
+
+func isDevOrigin(origin string) bool {
+	if dev := strings.TrimSpace(os.Getenv("STORY_DEV_ORIGIN")); dev != "" {
+		return origin == dev
+	}
+	u, err := url.Parse(origin)
+	if err != nil {
+		return false
+	}
+	host := u.Hostname()
+	return (host == "localhost" || host == "127.0.0.1" || host == "::1") && u.Port() == "5173"
+}
+
+func isLoopback(remoteAddr string) bool {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+func isLoopbackAddr(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	return host == "localhost" || host == "127.0.0.1" || host == "::1"
+}
+
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "no-referrer")
 		next.ServeHTTP(w, r)
 	})
 }
