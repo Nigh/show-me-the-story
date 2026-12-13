@@ -38,6 +38,8 @@ $env:PORT = "48091"
 
 Then open `http://localhost:48091`.
 
+The server listens only on `127.0.0.1` by default. To reach it from another device on a trusted network, set `STORY_HOST` before starting (for example `0.0.0.0`) and set a `STORY_TOKEN` of at least 16 characters; open the printed `/?token=...` URL once to set the session cookie, then keep the port firewalled from untrusted networks. Scripts can send `Authorization: Bearer <token>`. Add any hostname or reverse-proxy name to `STORY_ALLOWED_HOSTS`.
+
 ### Connect a model
 
 Open **API Settings** at the bottom of the sidebar and enter these fields. The page is available even when no project is selected; use the sidebar **Switch / new project** button to choose or create a project afterward:
